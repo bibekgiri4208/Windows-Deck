@@ -14,7 +14,6 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedApp = 0;
   int _selectedDockItem = 0;
-  int _page = 0;
   final PageController _pageController = PageController();
 
   static const List<_DeckApp> _apps = [
@@ -60,7 +59,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   : width >= 800
                   ? 32.0
                   : 20.0;
-              final compactDock = width < 760;
               final isLandscape = width > height;
               final columns = isLandscape && width >= 560
                   ? 4
@@ -69,10 +67,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   : 1;
               final maxGridWidth = columns == 4 ? 1020.0 : 560.0;
               final gap = columns == 4 ? 22.0 : 16.0;
-              final gridWidth = (width - horizontalPadding * 2).clamp(
-                0.0,
-                maxGridWidth,
-              );
+              const gridScale = 0.92;
+              final gridWidth =
+                  (width - horizontalPadding * 2).clamp(0.0, maxGridWidth) *
+                  gridScale;
               final rows = (_apps.length / columns).ceil();
               const pageVerticalPadding = 28.0;
               final cardWidth = (gridWidth - gap * (columns - 1)) / columns;
@@ -87,9 +85,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   PageView(
                     controller: _pageController,
                     scrollDirection: Axis.vertical,
-                    onPageChanged: (index) => setState(() => _page = index),
+                    allowImplicitScrolling: true,
                     children: [
-                      _buildNavPage(horizontalPadding, compactDock),
+                      _buildNavPage(horizontalPadding),
                       _buildAppsPage(
                         horizontalPadding: horizontalPadding,
                         gridWidth: gridWidth,
@@ -103,7 +101,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     top: 0,
                     bottom: 0,
                     right: 12,
-                    child: Center(child: _PageIndicator(page: _page)),
+                    child: Center(
+                      child: _PageIndicator(controller: _pageController),
+                    ),
                   ),
                 ],
               );
@@ -114,19 +114,34 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildNavPage(double horizontalPadding, bool compactDock) {
-    return Stack(
-      children: [
-        Positioned(
-          top: horizontalPadding,
-          right: horizontalPadding,
-          child: const _ConnectionPill(),
-        ),
-        Center(
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-            child: _Dock(
-              compact: compactDock,
+  Widget _buildNavPage(double horizontalPadding) {
+    return Padding(
+      padding: EdgeInsets.all(horizontalPadding),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Navigation',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Color(0xFFF0F1F3),
+                    fontSize: 24,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.4,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              const _ConnectionPill(),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Expanded(
+            child: _NavGrid(
               selectedIndex: _selectedDockItem,
               onSelected: (index) {
                 setState(() => _selectedDockItem = index);
@@ -134,8 +149,8 @@ class _HomeScreenState extends State<HomeScreen> {
               },
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -175,39 +190,49 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 class _PageIndicator extends StatelessWidget {
-  const _PageIndicator({required this.page});
+  const _PageIndicator({required this.controller});
 
-  final int page;
+  final PageController controller;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var index = 0; index < 2; index++) ...[
-          if (index > 0) const SizedBox(height: 7),
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOut,
-            width: 4,
-            height: page == index ? 18 : 4,
-            decoration: BoxDecoration(
-              color: page == index
-                  ? _accentBlue
-                  : Colors.white.withValues(alpha: 0.22),
-              borderRadius: BorderRadius.circular(4),
-              boxShadow: page == index
-                  ? [
-                      BoxShadow(
-                        color: _accentBlue.withValues(alpha: 0.7),
-                        blurRadius: 8,
-                      ),
-                    ]
-                  : null,
-            ),
-          ),
-        ],
-      ],
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        final page =
+            controller.hasClients && controller.position.hasContentDimensions
+            ? (controller.page ?? controller.initialPage).round()
+            : controller.initialPage;
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var index = 0; index < 2; index++) ...[
+              if (index > 0) const SizedBox(height: 7),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
+                width: 4,
+                height: page == index ? 18 : 4,
+                decoration: BoxDecoration(
+                  color: page == index
+                      ? _accentBlue
+                      : Colors.white.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(4),
+                  boxShadow: page == index
+                      ? [
+                          BoxShadow(
+                            color: _accentBlue.withValues(alpha: 0.7),
+                            blurRadius: 8,
+                          ),
+                        ]
+                      : null,
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -267,14 +292,9 @@ class _ConnectionPill extends StatelessWidget {
   }
 }
 
-class _Dock extends StatelessWidget {
-  const _Dock({
-    required this.compact,
-    required this.selectedIndex,
-    required this.onSelected,
-  });
+class _NavGrid extends StatelessWidget {
+  const _NavGrid({required this.selectedIndex, required this.onSelected});
 
-  final bool compact;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
 
@@ -286,112 +306,116 @@ class _Dock extends StatelessWidget {
     Icons.videocam_outlined,
   ];
 
+  static const List<String> _labels = [
+    'Inbox',
+    'Audio',
+    'Games',
+    'System',
+    'Camera',
+  ];
+
   @override
   Widget build(BuildContext context) {
-    final height = compact ? 78.0 : 94.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final height = constraints.maxHeight;
+        final isLandscape = width > height;
+        final columns = isLandscape ? 3 : 2;
+        const gap = 14.0;
+        const panelPadding = 12.0;
+        final itemCount = _icons.length + 1;
+        final rows = (itemCount / columns).ceil();
+        final cellWidth =
+            (width - panelPadding * 2 - gap * (columns - 1)) / columns;
+        final cellHeight =
+            (height - panelPadding * 2 - gap * (rows - 1)) / rows;
+        final tileWidth = cellWidth.clamp(110.0, 280.0);
+        final tileHeight = cellHeight.clamp(100.0, 260.0);
+        final gridWidth = columns * tileWidth + gap * (columns - 1);
+        final gridHeight = rows * tileHeight + gap * (rows - 1);
+        final panelWidth = gridWidth + panelPadding * 2;
+        final panelHeight = gridHeight + panelPadding * 2;
+        final minTile = tileWidth < tileHeight ? tileWidth : tileHeight;
+        final iconSize = (minTile * 0.34).clamp(30.0, 56.0);
+        final labelSize = (minTile * 0.09).clamp(12.5, 16.0);
 
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: 660, maxHeight: height),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final dockWidth = constraints.maxWidth;
-          final padding = compact ? 7.0 : 9.0;
-          final borderWidth = 1.0;
-          final plusWidth = dockWidth < 500 ? 46.0 : 74.0;
-          final dividerWidth = dockWidth < 500 ? 15.0 : 22.0;
-          final contentWidth = dockWidth - padding * 2 - borderWidth * 2;
-          final contentHeight = height - padding * 2 - borderWidth * 2;
-          final iconsWidth = contentWidth - dividerWidth - plusWidth;
-          final rawSlotWidth = iconsWidth / 5;
-          final slotWidth = rawSlotWidth.clamp(42.0, 112.0);
-          final tileWidth = slotWidth.clamp(42.0, 86.0);
-          final tileHeight = contentHeight;
-          final iconSize = compact ? 27.0 : (dockWidth < 560 ? 28.0 : 33.0);
-          final indicatorLeft =
-              selectedIndex * rawSlotWidth + (rawSlotWidth - tileWidth) / 2;
+        final hasSelection =
+            selectedIndex >= 0 && selectedIndex < _icons.length;
+        final selectedColumn = hasSelection ? selectedIndex % columns : 0;
+        final selectedRow = hasSelection ? selectedIndex ~/ columns : 0;
 
-          return Container(
-            height: height,
-            width: double.infinity,
-            padding: EdgeInsets.all(padding),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0xFF1E2024), Color(0xFF15171A)],
-              ),
-              borderRadius: BorderRadius.circular(compact ? 27 : 31),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.075)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.55),
-                  blurRadius: 30,
-                  offset: const Offset(0, 14),
-                ),
-                BoxShadow(
-                  color: Colors.white.withValues(alpha: 0.018),
-                  blurRadius: 1,
-                  offset: const Offset(0, 1),
-                ),
-              ],
-            ),
+        return Center(
+          child: SizedBox(
+            width: panelWidth,
+            height: panelHeight,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                AnimatedPositioned(
-                  duration: const Duration(milliseconds: 340),
-                  curve: Curves.easeOutCubic,
-                  left: indicatorLeft,
-                  top: 0,
-                  width: tileWidth,
-                  height: tileHeight,
-                  child: const _DockSelectionTile(),
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0xFF1E2024), Color(0xFF15171A)],
+                      ),
+                      borderRadius: BorderRadius.circular(32),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.075),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          blurRadius: 26,
+                          offset: const Offset(0, 12),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var index = 0; index < _icons.length; index++)
-                      Expanded(
-                        child: Center(
-                          child: _DockItem(
+                if (hasSelection)
+                  AnimatedPositioned(
+                    duration: const Duration(milliseconds: 340),
+                    curve: Curves.easeOutCubic,
+                    left: panelPadding + selectedColumn * (tileWidth + gap),
+                    top: panelPadding + selectedRow * (tileHeight + gap),
+                    width: tileWidth,
+                    height: tileHeight,
+                    child: const _DockSelectionTile(),
+                  ),
+                for (var index = 0; index < itemCount; index++)
+                  Positioned(
+                    left: panelPadding + (index % columns) * (tileWidth + gap),
+                    top: panelPadding + (index ~/ columns) * (tileHeight + gap),
+                    width: tileWidth,
+                    height: tileHeight,
+                    child: index < _icons.length
+                        ? _DockItem(
                             icon: _icons[index],
+                            label: _labels[index],
                             selected: selectedIndex == index,
                             iconSize: iconSize,
+                            labelSize: labelSize,
                             tileWidth: tileWidth,
                             tileHeight: tileHeight,
                             onTap: () => onSelected(index),
+                          )
+                        : _DockItem(
+                            icon: Icons.add_rounded,
+                            label: 'Add',
+                            iconSize: iconSize,
+                            labelSize: labelSize,
+                            tileWidth: tileWidth,
+                            tileHeight: tileHeight,
+                            onTap: () {},
                           ),
-                        ),
-                      ),
-                    SizedBox(
-                      width: dividerWidth,
-                      child: Center(
-                        child: Container(
-                          width: 1,
-                          height: compact ? 27 : 34,
-                          color: Colors.white.withValues(alpha: 0.14),
-                        ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: plusWidth,
-                      child: Center(
-                        child: _DockItem(
-                          icon: Icons.add_rounded,
-                          iconSize: iconSize + 1,
-                          tileWidth: dockWidth < 500 ? 38 : 52,
-                          tileHeight: tileHeight,
-                          onTap: () {},
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
               ],
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -403,11 +427,15 @@ class _DockItem extends StatefulWidget {
     required this.tileWidth,
     required this.tileHeight,
     required this.onTap,
+    this.label,
+    this.labelSize = 14,
     this.selected = false,
   });
 
   final IconData icon;
   final double iconSize;
+  final double labelSize;
+  final String? label;
   final double tileWidth;
   final double tileHeight;
   final bool selected;
@@ -429,10 +457,16 @@ class _DockItemState extends State<_DockItem> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
+    final tint = selected
+        ? Colors.white
+        : _hovered
+        ? const Color(0xFFF5F6F7)
+        : const Color(0xFFC5CAD1);
 
     return Semantics(
       button: true,
       selected: selected,
+      label: widget.label,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
@@ -444,7 +478,7 @@ class _DockItemState extends State<_DockItem> {
           onTapCancel: () => _setPressed(false),
           onTap: widget.onTap,
           child: AnimatedScale(
-            scale: _pressed ? 0.88 : 1.0,
+            scale: _pressed ? 0.94 : 1.0,
             duration: Duration(milliseconds: _pressed ? 90 : 220),
             curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
             child: AnimatedContainer(
@@ -456,34 +490,39 @@ class _DockItemState extends State<_DockItem> {
                 color: _hovered && !selected
                     ? Colors.white.withValues(alpha: 0.055)
                     : Colors.transparent,
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(24),
               ),
               child: TweenAnimationBuilder<Color?>(
-                tween: ColorTween(
-                  begin: selected
-                      ? Colors.white
-                      : _hovered
-                      ? const Color(0xFFF5F6F7)
-                      : const Color(0xFFC5CAD1),
-                  end: selected
-                      ? Colors.white
-                      : _hovered
-                      ? const Color(0xFFF5F6F7)
-                      : const Color(0xFFC5CAD1),
-                ),
+                tween: ColorTween(begin: tint, end: tint),
                 duration: const Duration(milliseconds: 240),
                 curve: Curves.easeOut,
-                builder: (context, color, _) => Icon(
-                  widget.icon,
-                  size: widget.iconSize,
-                  color:
-                      color ??
-                      (selected
-                          ? Colors.white
-                          : _hovered
-                          ? const Color(0xFFF5F6F7)
-                          : const Color(0xFFC5CAD1)),
-                ),
+                builder: (context, color, _) {
+                  final animatedTint = color ?? tint;
+                  return Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        widget.icon,
+                        size: widget.iconSize,
+                        color: animatedTint,
+                      ),
+                      if (widget.label != null) ...[
+                        SizedBox(height: widget.iconSize * 0.14),
+                        Text(
+                          widget.label!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: animatedTint,
+                            fontSize: widget.labelSize,
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: 0.1,
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -505,20 +544,20 @@ class _DockSelectionTile extends StatelessWidget {
           end: Alignment.bottomRight,
           colors: [Color(0xFF3A87FF), _accentBlueDeep],
         ),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(24),
         border: Border.all(
           color: const Color(0xFF78ACFF).withValues(alpha: 0.75),
         ),
         boxShadow: [
           BoxShadow(
-            color: _accentBlue.withValues(alpha: 0.52),
-            blurRadius: 25,
-            spreadRadius: 1,
+            color: _accentBlue.withValues(alpha: 0.4),
+            blurRadius: 18,
+            spreadRadius: 0,
           ),
           BoxShadow(
-            color: _accentBlue.withValues(alpha: 0.18),
-            blurRadius: 46,
-            spreadRadius: 8,
+            color: _accentBlue.withValues(alpha: 0.14),
+            blurRadius: 30,
+            spreadRadius: 2,
           ),
         ],
       ),
@@ -592,14 +631,14 @@ class _AppCardState extends State<_AppCard> {
               boxShadow: selected
                   ? [
                       BoxShadow(
-                        color: _accentBlue.withValues(alpha: 0.4),
-                        blurRadius: 30,
-                        spreadRadius: 1,
+                        color: _accentBlue.withValues(alpha: 0.32),
+                        blurRadius: 14,
+                        spreadRadius: 0,
                       ),
                       BoxShadow(
-                        color: _accentBlue.withValues(alpha: 0.14),
-                        blurRadius: 62,
-                        spreadRadius: 13,
+                        color: _accentBlue.withValues(alpha: 0.1),
+                        blurRadius: 24,
+                        spreadRadius: 1,
                       ),
                     ]
                   : _hovered
