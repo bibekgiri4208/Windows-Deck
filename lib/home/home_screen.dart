@@ -20,11 +20,11 @@ class _HomeScreenState extends State<HomeScreen> {
     _DeckApp(name: 'Spotify', asset: 'assets/icons/spotify.svg'),
     _DeckApp(name: 'Chrome', asset: 'assets/icons/chrome.svg'),
     _DeckApp(name: 'VS Code', asset: 'assets/icons/vscode.svg'),
-    _DeckApp(name: 'Notes', customIcon: _CustomAppIcon.notes),
+    _DeckApp(name: 'GitHub', asset: 'assets/icons/github.svg'),
     _DeckApp(name: 'Terminal', customIcon: _CustomAppIcon.terminal),
     _DeckApp(name: 'ChatGPT', asset: 'assets/icons/openai.svg'),
     _DeckApp(name: 'Edge', asset: 'assets/icons/edge.svg'),
-    _DeckApp(name: 'Notepad', customIcon: _CustomAppIcon.notepad),
+    _DeckApp(name: 'Task Manager', asset: 'assets/icons/taskmanager.png'),
   ];
 
   @override
@@ -724,28 +724,35 @@ class _AppIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (app.asset != null) {
+      final asset = app.asset!;
+
+      if (asset.toLowerCase().endsWith('.svg')) {
+        return SizedBox.square(
+          dimension: size,
+          child: SvgPicture.asset(
+            asset,
+            width: size,
+            height: size,
+            fit: BoxFit.contain,
+          ),
+        );
+      }
+
       return SizedBox.square(
         dimension: size,
-        child: SvgPicture.asset(
-          app.asset!,
+        child: Image.asset(
+          asset,
           width: size,
           height: size,
           fit: BoxFit.contain,
+          filterQuality: FilterQuality.high,
         ),
       );
     }
 
     return switch (app.customIcon!) {
-      _CustomAppIcon.notes => CustomPaint(
-        size: Size.square(size),
-        painter: _NotesIconPainter(),
-      ),
       _CustomAppIcon.terminal => Center(
         child: _TerminalIcon(size: size * 0.82),
-      ),
-      _CustomAppIcon.notepad => CustomPaint(
-        size: Size.square(size),
-        painter: _NotepadIconPainter(),
       ),
     };
   }
@@ -759,7 +766,7 @@ class _DeckApp {
   final _CustomAppIcon? customIcon;
 }
 
-enum _CustomAppIcon { notes, terminal, notepad }
+enum _CustomAppIcon { terminal }
 
 class _TerminalIcon extends StatelessWidget {
   const _TerminalIcon({required this.size});
@@ -814,276 +821,6 @@ class _TerminalGlyphPainter extends CustomPainter {
       Offset(size.width * 0.53, size.height * 0.64),
       Offset(size.width * 0.74, size.height * 0.64),
       paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _NotesIconPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-
-    final outline = Path()
-      ..moveTo(w * 0.50, h * 0.035)
-      ..lineTo(w * 0.76, h * 0.17)
-      ..lineTo(w * 0.87, h * 0.48)
-      ..lineTo(w * 0.63, h * 0.89)
-      ..lineTo(w * 0.46, h * 0.98)
-      ..lineTo(w * 0.23, h * 0.80)
-      ..lineTo(w * 0.11, h * 0.45)
-      ..lineTo(w * 0.27, h * 0.16)
-      ..close();
-
-    final center = Offset(w * 0.50, h * 0.55);
-
-    final shadowPaint = Paint()
-      ..color = const Color(0xFF5B2BD7).withValues(alpha: 0.38)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
-    canvas.drawPath(outline.shift(Offset(0, h * 0.035)), shadowPaint);
-
-    final basePaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xFFB18AFF), Color(0xFF7444ED), Color(0xFF4B27B7)],
-      ).createShader(Rect.fromLTWH(0, 0, w, h));
-    canvas.drawPath(outline, basePaint);
-
-    canvas.save();
-    canvas.clipPath(outline);
-
-    Path polygon(List<Offset> points) {
-      final path = Path()..moveTo(points.first.dx, points.first.dy);
-      for (final point in points.skip(1)) {
-        path.lineTo(point.dx, point.dy);
-      }
-      return path..close();
-    }
-
-    final northWest = polygon([
-      Offset(w * 0.50, h * 0.035),
-      Offset(w * 0.27, h * 0.16),
-      center,
-    ]);
-    canvas.drawPath(
-      northWest,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFD8C5FF), Color(0xFFA47BFF)],
-        ).createShader(Rect.fromLTWH(0, 0, w, h)),
-    );
-
-    final northEast = polygon([
-      Offset(w * 0.50, h * 0.035),
-      Offset(w * 0.76, h * 0.17),
-      Offset(w * 0.87, h * 0.48),
-      center,
-    ]);
-    canvas.drawPath(
-      northEast,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFBCA0FF), Color(0xFF8255F2)],
-        ).createShader(Rect.fromLTWH(0, 0, w, h)),
-    );
-
-    final southWest = polygon([
-      Offset(w * 0.27, h * 0.16),
-      Offset(w * 0.11, h * 0.45),
-      Offset(w * 0.23, h * 0.80),
-      center,
-    ]);
-    canvas.drawPath(
-      southWest,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF9874F7), Color(0xFF7343E1)],
-        ).createShader(Rect.fromLTWH(0, 0, w, h)),
-    );
-
-    final southEast = polygon([
-      Offset(w * 0.87, h * 0.48),
-      Offset(w * 0.63, h * 0.89),
-      Offset(w * 0.46, h * 0.98),
-      center,
-    ]);
-    canvas.drawPath(
-      southEast,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-          colors: [Color(0xFF7747E5), Color(0xFF4C27AC)],
-        ).createShader(Rect.fromLTWH(0, 0, w, h)),
-    );
-
-    final bottomFace = polygon([
-      Offset(w * 0.23, h * 0.80),
-      Offset(w * 0.46, h * 0.98),
-      Offset(w * 0.63, h * 0.89),
-      center,
-    ]);
-    canvas.drawPath(
-      bottomFace,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF6A3BCF), Color(0xFF3E1C95)],
-        ).createShader(Rect.fromLTWH(0, 0, w, h)),
-    );
-
-    final gleam = polygon([
-      Offset(w * 0.36, h * 0.214),
-      Offset(w * 0.47, h * 0.123),
-      Offset(w * 0.47, h * 0.36),
-    ]);
-    canvas.drawPath(
-      gleam,
-      Paint()..color = Colors.white.withValues(alpha: 0.20),
-    );
-
-    final edgePaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.13)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    canvas.drawPath(northWest, edgePaint);
-    canvas.drawPath(northEast, edgePaint);
-    canvas.drawPath(southWest, edgePaint);
-    canvas.drawPath(southEast, edgePaint);
-    canvas.restore();
-
-    canvas.drawPath(
-      outline,
-      Paint()
-        ..color = const Color(0xFF4A26B0).withValues(alpha: 0.42)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.8,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _NotepadIconPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-
-    final width = w * 0.62;
-    final height = h * 0.79;
-    final left = (w - width) / 2;
-    final top = h * 0.07;
-
-    final pageRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(left, top, width, height),
-      Radius.circular(w * 0.055),
-    );
-
-    final orangeRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(
-        left + w * 0.005,
-        top + height * 0.79,
-        width - w * 0.01,
-        height * 0.25,
-      ),
-      Radius.circular(w * 0.045),
-    );
-
-    canvas.drawRRect(
-      orangeRect.shift(Offset(0, h * 0.025)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.26)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
-    );
-    canvas.drawRRect(
-      orangeRect,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFFF5A048), Color(0xFFD86A1B)],
-        ).createShader(orangeRect.outerRect),
-    );
-
-    canvas.drawRRect(
-      pageRect,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF86DDFF), Color(0xFF3EB4F2)],
-        ).createShader(pageRect.outerRect),
-    );
-
-    canvas.save();
-    canvas.clipRRect(pageRect);
-
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(left + width * 0.72, top, width * 0.28, height),
-        Radius.circular(w * 0.04),
-      ),
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          colors: [Color(0x00227FC4), Color(0x33227FC4)],
-        ).createShader(pageRect.outerRect),
-    );
-
-    final bindPaint = Paint()..color = const Color(0xFF1D77B6);
-    final tabWidth = width * 0.065;
-    for (var index = 0; index < 5; index++) {
-      final x = left + width * 0.15 + index * width * 0.16;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, top + h * 0.012, tabWidth, height * 0.12),
-          Radius.circular(tabWidth * 0.28),
-        ),
-        bindPaint,
-      );
-    }
-
-    final linePaint = Paint()
-      ..color = const Color(0xFF1570AD)
-      ..strokeWidth = w * 0.052
-      ..strokeCap = StrokeCap.round;
-    final lineStart = left + width * 0.19;
-    for (final lineY in [0.42, 0.56, 0.70]) {
-      canvas.drawLine(
-        Offset(lineStart, top + height * lineY),
-        Offset(left + width * 0.81, top + height * lineY),
-        linePaint,
-      );
-    }
-
-    canvas.drawLine(
-      Offset(lineStart, top + height * 0.84),
-      Offset(left + width * 0.58, top + height * 0.84),
-      linePaint,
-    );
-
-    canvas.restore();
-
-    canvas.drawRRect(
-      pageRect,
-      Paint()
-        ..color = const Color(0xFF1277AF).withValues(alpha: 0.38)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.8,
     );
   }
 

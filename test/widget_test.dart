@@ -18,11 +18,11 @@ void main() {
     expect(find.text('Spotify'), findsOneWidget);
     expect(find.text('Chrome'), findsOneWidget);
     expect(find.text('VS Code'), findsOneWidget);
-    expect(find.text('Notes'), findsOneWidget);
+    expect(find.text('GitHub'), findsOneWidget);
     expect(find.text('Terminal'), findsOneWidget);
     expect(find.text('ChatGPT'), findsOneWidget);
     expect(find.text('Edge'), findsOneWidget);
-    expect(find.text('Notepad'), findsOneWidget);
+    expect(find.text('Task Manager'), findsOneWidget);
   });
 
   testWidgets('portrait screen uses a two column app grid', (tester) async {
