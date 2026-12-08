@@ -47,7 +47,7 @@ class _HomeScreenState extends State<HomeScreen> {
               final compactDock = width < 760;
               final columns = width >= 840
                   ? 4
-                  : width >= 420
+                  : width >= 300
                   ? 2
                   : 1;
               final maxGridWidth = columns == 4 ? 1020.0 : 560.0;

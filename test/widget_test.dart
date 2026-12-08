@@ -17,6 +17,23 @@ void main() {
     expect(find.text('Notepad'), findsOneWidget);
   });
 
+  testWidgets('portrait screen uses a two column app grid', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const WinDeckApp());
+
+    final spotify = tester.getCenter(find.text('Spotify'));
+    final chrome = tester.getCenter(find.text('Chrome'));
+    final vsCode = tester.getCenter(find.text('VS Code'));
+
+    expect(chrome.dy, closeTo(spotify.dy, 0.5));
+    expect(chrome.dx, greaterThan(spotify.dx));
+    expect(vsCode.dy, greaterThan(spotify.dy));
+  });
+
   testWidgets('dock selection glides to the tapped item', (tester) async {
     await tester.pumpWidget(const WinDeckApp());
 
