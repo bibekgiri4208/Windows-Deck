@@ -14,6 +14,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedApp = 0;
   int _selectedDockItem = 0;
+  int _page = 0;
+  final PageController _pageController = PageController();
 
   static const List<_DeckApp> _apps = [
     _DeckApp(name: 'Spotify', asset: 'assets/icons/spotify.svg'),
@@ -25,6 +27,21 @@ class _HomeScreenState extends State<HomeScreen> {
     _DeckApp(name: 'Edge', asset: 'assets/icons/edge.svg'),
     _DeckApp(name: 'Notepad', customIcon: _CustomAppIcon.notepad),
   ];
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _openAppsPage() {
+    if (!_pageController.hasClients) return;
+    _pageController.animateToPage(
+      1,
+      duration: const Duration(milliseconds: 380),
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -43,75 +60,52 @@ class _HomeScreenState extends State<HomeScreen> {
                   : width >= 800
                   ? 32.0
                   : 20.0;
-              final compactHeader = width < 1080;
               final compactDock = width < 760;
-              final columns = width >= 840
+              final isLandscape = width > height;
+              final columns = isLandscape && width >= 560
                   ? 4
                   : width >= 300
                   ? 2
                   : 1;
               final maxGridWidth = columns == 4 ? 1020.0 : 560.0;
+              final gap = columns == 4 ? 22.0 : 16.0;
               final gridWidth = (width - horizontalPadding * 2).clamp(
                 0.0,
                 maxGridWidth,
               );
-              final gap = columns == 4 ? 22.0 : 16.0;
+              final rows = (_apps.length / columns).ceil();
+              const pageVerticalPadding = 28.0;
               final cardWidth = (gridWidth - gap * (columns - 1)) / columns;
-              final cardHeight = cardWidth * 0.8;
-              final rowCount = (_apps.length / columns).ceil();
-              final gridHeight = cardHeight * rowCount + gap * (rowCount - 1);
+              final fitCardHeight =
+                  (height - pageVerticalPadding * 2 - gap * (rows - 1)) / rows;
+              final cardHeight = cardWidth * 0.8 < fitCardHeight
+                  ? cardWidth * 0.8
+                  : fitCardHeight;
 
-              final dockHeight = compactDock ? 78.0 : 92.0;
-              final headerHeight = compactHeader ? 70 + dockHeight : 122.0;
-              final contentHeight = headerHeight + 34 + gridHeight;
-              final freeSpace = height - contentHeight;
-              final topPadding = freeSpace > 0
-                  ? (freeSpace * 0.28).clamp(28.0, 132.0)
-                  : 24.0;
-
-              return SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  horizontalPadding,
-                  topPadding,
-                  horizontalPadding,
-                  32,
-                ),
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: headerHeight,
-                      width: double.infinity,
-                      child: _TopSection(
-                        compactHeader: compactHeader,
-                        compactDock: compactDock,
-                        selectedDockItem: _selectedDockItem,
-                        onDockItemSelected: (index) {
-                          setState(() => _selectedDockItem = index);
-                        },
+              return Stack(
+                children: [
+                  PageView(
+                    controller: _pageController,
+                    scrollDirection: Axis.vertical,
+                    onPageChanged: (index) => setState(() => _page = index),
+                    children: [
+                      _buildNavPage(horizontalPadding, compactDock),
+                      _buildAppsPage(
+                        horizontalPadding: horizontalPadding,
+                        gridWidth: gridWidth,
+                        cardWidth: cardWidth,
+                        cardHeight: cardHeight,
+                        gap: gap,
                       ),
-                    ),
-                    const SizedBox(height: 34),
-                    SizedBox(
-                      width: gridWidth,
-                      child: Wrap(
-                        spacing: gap,
-                        runSpacing: gap,
-                        children: [
-                          for (var index = 0; index < _apps.length; index++)
-                            _AppCard(
-                              app: _apps[index],
-                              width: cardWidth,
-                              height: cardHeight,
-                              selected: _selectedApp == index,
-                              onTap: () {
-                                setState(() => _selectedApp = index);
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                  Positioned(
+                    top: 0,
+                    bottom: 0,
+                    right: 12,
+                    child: Center(child: _PageIndicator(page: _page)),
+                  ),
+                ],
               );
             },
           ),
@@ -119,44 +113,100 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+
+  Widget _buildNavPage(double horizontalPadding, bool compactDock) {
+    return Stack(
+      children: [
+        Positioned(
+          top: horizontalPadding,
+          right: horizontalPadding,
+          child: const _ConnectionPill(),
+        ),
+        Center(
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+            child: _Dock(
+              compact: compactDock,
+              selectedIndex: _selectedDockItem,
+              onSelected: (index) {
+                setState(() => _selectedDockItem = index);
+                _openAppsPage();
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAppsPage({
+    required double horizontalPadding,
+    required double gridWidth,
+    required double cardWidth,
+    required double cardHeight,
+    required double gap,
+  }) {
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: horizontalPadding,
+          vertical: 28,
+        ),
+        child: SizedBox(
+          width: gridWidth,
+          child: Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (var index = 0; index < _apps.length; index++)
+                _AppCard(
+                  app: _apps[index],
+                  width: cardWidth,
+                  height: cardHeight,
+                  selected: _selectedApp == index,
+                  onTap: () => setState(() => _selectedApp = index),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _TopSection extends StatelessWidget {
-  const _TopSection({
-    required this.compactHeader,
-    required this.compactDock,
-    required this.selectedDockItem,
-    required this.onDockItemSelected,
-  });
+class _PageIndicator extends StatelessWidget {
+  const _PageIndicator({required this.page});
 
-  final bool compactHeader;
-  final bool compactDock;
-  final int selectedDockItem;
-  final ValueChanged<int> onDockItemSelected;
+  final int page;
 
   @override
   Widget build(BuildContext context) {
-    final dock = _Dock(
-      compact: compactDock,
-      selectedIndex: selectedDockItem,
-      onSelected: onDockItemSelected,
-    );
-
-    if (compactHeader) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Align(alignment: Alignment.topRight, child: _ConnectionPill()),
-          const SizedBox(height: 16),
-          Center(child: dock),
-        ],
-      );
-    }
-
-    return Stack(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        const Align(alignment: Alignment.topRight, child: _ConnectionPill()),
-        Align(alignment: Alignment.bottomCenter, child: dock),
+        for (var index = 0; index < 2; index++) ...[
+          if (index > 0) const SizedBox(height: 7),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+            width: 4,
+            height: page == index ? 18 : 4,
+            decoration: BoxDecoration(
+              color: page == index
+                  ? _accentBlue
+                  : Colors.white.withValues(alpha: 0.22),
+              borderRadius: BorderRadius.circular(4),
+              boxShadow: page == index
+                  ? [
+                      BoxShadow(
+                        color: _accentBlue.withValues(alpha: 0.7),
+                        blurRadius: 8,
+                      ),
+                    ]
+                  : null,
+            ),
+          ),
+        ],
       ],
     );
   }

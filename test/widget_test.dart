@@ -2,11 +2,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:win_deck/main.dart';
 
+Future<void> _openAppsPage(WidgetTester tester) async {
+  await tester.drag(find.byType(PageView), const Offset(0, -500));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('home screen shows the deck apps', (tester) async {
     await tester.pumpWidget(const WinDeckApp());
 
     expect(find.text('Connected'), findsOneWidget);
+
+    await _openAppsPage(tester);
+
     expect(find.text('Spotify'), findsOneWidget);
     expect(find.text('Chrome'), findsOneWidget);
     expect(find.text('VS Code'), findsOneWidget);
@@ -24,6 +32,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(const WinDeckApp());
+    await _openAppsPage(tester);
 
     final spotify = tester.getCenter(find.text('Spotify'));
     final chrome = tester.getCenter(find.text('Chrome'));
@@ -44,8 +53,10 @@ void main() {
     expect(indicator().duration, const Duration(milliseconds: 340));
 
     await tester.tap(find.byIcon(Icons.headphones_outlined));
-    await tester.pumpAndSettle();
+    await tester.pump();
 
     expect(indicator().left, greaterThan(initialLeft));
+
+    await tester.pumpAndSettle();
   });
 }
