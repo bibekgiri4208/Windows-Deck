@@ -1,5 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:win_deck/main.dart';
 
 Future<void> _openAppsPage(WidgetTester tester) async {
@@ -11,6 +12,7 @@ void main() {
   testWidgets('home screen shows the deck apps', (tester) async {
     await tester.pumpWidget(const WinDeckApp());
 
+    expect(find.text('Control Panel'), findsOneWidget);
     expect(find.text('Connected'), findsOneWidget);
 
     await _openAppsPage(tester);
@@ -41,6 +43,26 @@ void main() {
     expect(chrome.dy, closeTo(spotify.dy, 0.5));
     expect(chrome.dx, greaterThan(spotify.dx));
     expect(vsCode.dy, greaterThan(spotify.dy));
+  });
+
+  testWidgets('control panel shows the battery status', (tester) async {
+    const channel = MethodChannel('win_deck/battery');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'getBatteryStatus') {
+            return {'level': 87, 'charging': false, 'plugged': false};
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    await tester.pumpWidget(const WinDeckApp());
+    await tester.pumpAndSettle();
+
+    expect(find.text('87%'), findsOneWidget);
   });
 
   testWidgets('dock selection glides to the tapped item', (tester) async {

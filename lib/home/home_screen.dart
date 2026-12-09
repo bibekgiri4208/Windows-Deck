@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'battery_service.dart';
 
 const Color _accentBlue = Color(0xFF2F86FF);
 const Color _accentBlueDeep = Color(0xFF125DF4);
@@ -120,24 +124,49 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Navigation',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Color(0xFFF0F1F3),
-                    fontSize: 24,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.4,
-                  ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const title = Text(
+                'Control Panel',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Color(0xFFF0F1F3),
+                  fontSize: 24,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.4,
                 ),
-              ),
-              const SizedBox(width: 12),
-              const _ConnectionPill(),
-            ],
+              );
+
+              if (constraints.maxWidth >= 430) {
+                return const Row(
+                  children: [
+                    Expanded(child: title),
+                    _BatteryPill(),
+                    SizedBox(width: 10),
+                    _ConnectionPill(),
+                  ],
+                );
+              }
+
+              return const Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: title),
+                      SizedBox(width: 10),
+                      _BatteryPill(),
+                    ],
+                  ),
+                  SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: _ConnectionPill(),
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 20),
           Expanded(
@@ -289,6 +318,203 @@ class _ConnectionPill extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+class _BatteryPill extends StatefulWidget {
+  const _BatteryPill();
+
+  @override
+  State<_BatteryPill> createState() => _BatteryPillState();
+}
+
+class _BatteryPillState extends State<_BatteryPill> {
+  static const _refreshInterval = Duration(seconds: 20);
+
+  BatteryStatus? _status;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+    _timer = Timer.periodic(_refreshInterval, (_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    final status = await BatteryService.instance.read();
+    if (!mounted) return;
+    setState(() => _status = status);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = _status;
+    if (status == null) return const SizedBox.shrink();
+
+    final color = status.charging
+        ? const Color(0xFF43DD82)
+        : _batteryColor(status.level);
+
+    return Semantics(
+      label:
+          'Battery ${status.level} percent'
+          '${status.charging ? ', charging' : ''}',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF141619),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: const Color(0xFF292C31)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.35),
+              blurRadius: 16,
+              offset: const Offset(0, 5),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _BatteryGlyph(
+              level: status.level,
+              color: color,
+              charging: status.charging,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '${status.level}%',
+              style: const TextStyle(
+                color: Color(0xFFF0F1F3),
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.1,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Color _batteryColor(int level) {
+  if (level <= 20) return const Color(0xFFFF5C5C);
+  if (level <= 50) return const Color(0xFFFFC24B);
+  return const Color(0xFF43DD82);
+}
+
+class _BatteryGlyph extends StatelessWidget {
+  const _BatteryGlyph({
+    required this.level,
+    required this.color,
+    required this.charging,
+  });
+
+  final int level;
+  final Color color;
+  final bool charging;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: const Size(30, 16),
+      painter: _BatteryGlyphPainter(
+        level: level,
+        color: color,
+        charging: charging,
+      ),
+    );
+  }
+}
+
+class _BatteryGlyphPainter extends CustomPainter {
+  const _BatteryGlyphPainter({
+    required this.level,
+    required this.color,
+    required this.charging,
+  });
+
+  final int level;
+  final Color color;
+  final bool charging;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bodyRect = Rect.fromLTWH(
+      0.8,
+      0.8,
+      size.width - 4.1,
+      size.height - 1.6,
+    );
+    final body = RRect.fromRectAndRadius(bodyRect, const Radius.circular(3.4));
+
+    final outline = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..color = Colors.white.withValues(alpha: 0.55);
+    canvas.drawRRect(body, outline);
+
+    // Terminal nub on the right side.
+    final nub = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        size.width - 2.6,
+        size.height * 0.32,
+        2.6,
+        size.height * 0.36,
+      ),
+      const Radius.circular(1.2),
+    );
+    canvas.drawRRect(
+      nub,
+      Paint()..color = Colors.white.withValues(alpha: 0.55),
+    );
+
+    // Proportional charge fill.
+    final fraction = (level.clamp(0, 100)) / 100;
+    if (fraction > 0) {
+      final inner = bodyRect.deflate(2.4);
+      final fillWidth = (inner.width * fraction).clamp(1.5, inner.width);
+      final fill = RRect.fromRectAndRadius(
+        Rect.fromLTWH(inner.left, inner.top, fillWidth, inner.height),
+        const Radius.circular(1.6),
+      );
+      canvas.drawRRect(fill, Paint()..color = color);
+    }
+
+    if (charging) {
+      final cx = size.width / 2;
+      final cy = size.height / 2;
+      final bolt = Path()
+        ..moveTo(cx + 1.6, cy - 6)
+        ..lineTo(cx - 4.2, cy + 0.6)
+        ..lineTo(cx - 0.6, cy + 0.6)
+        ..lineTo(cx - 1.8, cy + 6)
+        ..lineTo(cx + 4.2, cy - 1)
+        ..lineTo(cx + 0.6, cy - 1)
+        ..close();
+      canvas.drawPath(
+        bolt,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.fill,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _BatteryGlyphPainter oldDelegate) {
+    return oldDelegate.level != level ||
+        oldDelegate.color != color ||
+        oldDelegate.charging != charging;
   }
 }
 
