@@ -9,6 +9,11 @@ import 'battery_service.dart';
 const Color _accentBlue = Color(0xFF2F86FF);
 const Color _accentBlueDeep = Color(0xFF125DF4);
 
+const double _profileButtonWidth = 40;
+const double _profileButtonHeight = 38;
+const double _profileButtonGap = 4;
+const Duration _profileSlideDuration = Duration(milliseconds: 320);
+
 class _ProfileSpec {
   const _ProfileSpec({required this.label, required this.icon});
 
@@ -76,6 +81,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   (width - horizontalPadding * 2).clamp(0.0, maxGridWidth) *
                   gridScale;
               final rows = (_apps.length / columns).ceil();
+              // Left/right edge of the centered app grid, so the floating
+              // overlay (clock and bar) lines up with the grid columns.
+              final contentInset = (width - gridWidth) / 2;
               // Height reserved so the app grid never sits under the floating
               // profile bar.
               const topBarClearance = 84.0;
@@ -126,17 +134,28 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   Positioned(
                     top: 14,
-                    left: 16,
-                    right: 16,
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: _ProfileBar(
-                          selectedIndex: _selectedProfile,
-                          onSelected: (index) =>
-                              setState(() => _selectedProfile = index),
-                        ),
+                    left: contentInset,
+                    right: contentInset,
+                    child: IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: const _Clock(),
+                              ),
+                            ),
+                          ),
+                          _ProfileBar(
+                            selectedIndex: _selectedProfile,
+                            onSelected: (index) =>
+                                setState(() => _selectedProfile = index),
+                          ),
+                          const Expanded(child: SizedBox()),
+                        ],
                       ),
                     ),
                   ),
@@ -145,6 +164,85 @@ class _HomeScreenState extends State<HomeScreen> {
             },
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _Clock extends StatefulWidget {
+  const _Clock();
+
+  @override
+  State<_Clock> createState() => _ClockState();
+}
+
+class _ClockState extends State<_Clock> {
+  late DateTime _now;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _now = DateTime.now();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final now = DateTime.now();
+      if (now.hour != _now.hour || now.minute != _now.minute) {
+        setState(() => _now = now);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hour24 = _now.hour;
+    final hour = hour24 % 12 == 0 ? 12 : hour24 % 12;
+    final minute = _now.minute.toString().padLeft(2, '0');
+    final period = hour24 < 12 ? 'AM' : 'PM';
+
+    const shadow = Shadow(
+      color: Color(0x99000000),
+      blurRadius: 10,
+      offset: Offset(0, 2),
+    );
+
+    return Semantics(
+      label: 'Clock $hour:$minute $period',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Text(
+            '$hour:$minute',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 30,
+              fontWeight: FontWeight.w300,
+              letterSpacing: 0.2,
+              height: 1,
+              shadows: [shadow],
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(width: 7),
+          Text(
+            period,
+            style: const TextStyle(
+              color: Color(0xFFD7D9DD),
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 1.4,
+              height: 1,
+              shadows: [shadow],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -179,14 +277,39 @@ class _ProfileBar extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (var index = 0; index < _profiles.length; index++) ...[
-            if (index > 0) const SizedBox(width: 4),
-            _ProfileButton(
-              profile: _profiles[index],
-              selected: selectedIndex == index,
-              onTap: () => onSelected(index),
+          SizedBox(
+            width:
+                _profiles.length * _profileButtonWidth +
+                (_profiles.length - 1) * _profileButtonGap,
+            height: _profileButtonHeight,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedPositioned(
+                  duration: _profileSlideDuration,
+                  curve: Curves.easeOutCubic,
+                  left:
+                      selectedIndex * (_profileButtonWidth + _profileButtonGap),
+                  top: 0,
+                  width: _profileButtonWidth,
+                  height: _profileButtonHeight,
+                  child: const _ProfileSelection(),
+                ),
+                Row(
+                  children: [
+                    for (var index = 0; index < _profiles.length; index++) ...[
+                      if (index > 0) const SizedBox(width: _profileButtonGap),
+                      _ProfileButton(
+                        profile: _profiles[index],
+                        selected: selectedIndex == index,
+                        onTap: () => onSelected(index),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
             ),
-          ],
+          ),
           const SizedBox(width: 10),
           const _BatteryPill(),
           const SizedBox(width: 8),
@@ -212,69 +335,100 @@ class _ProfileButton extends StatefulWidget {
   State<_ProfileButton> createState() => _ProfileButtonState();
 }
 
+class _ProfileSelection extends StatelessWidget {
+  const _ProfileSelection();
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF3A87FF), _accentBlueDeep],
+        ),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(
+          color: const Color(0xFF78ACFF).withValues(alpha: 0.75),
+        ),
+        boxShadow: [
+          BoxShadow(color: _accentBlue.withValues(alpha: 0.42), blurRadius: 14),
+          BoxShadow(
+            color: _accentBlue.withValues(alpha: 0.14),
+            blurRadius: 24,
+            spreadRadius: 1,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ProfileButtonState extends State<_ProfileButton> {
   bool _hovered = false;
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed == value) return;
+    setState(() => _pressed = value);
+  }
 
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
-    final iconColor = selected
-        ? Colors.white
-        : _hovered
-        ? const Color(0xFFF5F6F7)
-        : const Color(0xFFC5CAD1);
+    final tint = selected || _hovered ? Colors.white : const Color(0xFFC5CAD1);
 
     return Tooltip(
       message: widget.profile.label,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
+        onExit: (_) {
+          setState(() {
+            _hovered = false;
+            _pressed = false;
+          });
+        },
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => _setPressed(true),
+          onTapUp: (_) => _setPressed(false),
+          onTapCancel: () => _setPressed(false),
           onTap: widget.onTap,
           child: Semantics(
             button: true,
             selected: selected,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOut,
-              width: 40,
-              height: 38,
-              decoration: BoxDecoration(
-                gradient: selected
-                    ? const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [Color(0xFF3A87FF), _accentBlueDeep],
-                      )
-                    : null,
-                color: selected
-                    ? null
-                    : _hovered
-                    ? Colors.white.withValues(alpha: 0.06)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(13),
-                border: selected
-                    ? Border.all(
-                        color: const Color(0xFF78ACFF).withValues(alpha: 0.75),
-                      )
-                    : null,
-                boxShadow: selected
-                    ? [
-                        BoxShadow(
-                          color: _accentBlue.withValues(alpha: 0.4),
-                          blurRadius: 14,
-                        ),
-                        BoxShadow(
-                          color: _accentBlue.withValues(alpha: 0.12),
-                          blurRadius: 24,
-                          spreadRadius: 1,
-                        ),
-                      ]
-                    : null,
+            child: AnimatedScale(
+              scale: _pressed ? 0.9 : (_hovered ? 1.08 : 1.0),
+              duration: Duration(milliseconds: _pressed ? 90 : 200),
+              curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOut,
+                width: _profileButtonWidth,
+                height: _profileButtonHeight,
+                decoration: BoxDecoration(
+                  color: _hovered && !selected
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(13),
+                  border: _hovered && !selected
+                      ? Border.all(color: Colors.white.withValues(alpha: 0.1))
+                      : null,
+                ),
+                child: TweenAnimationBuilder<Color?>(
+                  tween: ColorTween(begin: tint, end: tint),
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOut,
+                  builder: (context, color, _) {
+                    return Icon(
+                      widget.profile.icon,
+                      size: 20,
+                      color: color ?? tint,
+                    );
+                  },
+                ),
               ),
-              child: Icon(widget.profile.icon, size: 20, color: iconColor),
             ),
           ),
         ),

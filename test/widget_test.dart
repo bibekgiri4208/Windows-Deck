@@ -9,6 +9,22 @@ void main() {
   ) async {
     await tester.pumpWidget(const WinDeckApp());
 
+    expect(find.textContaining(RegExp(r'^\d{1,2}:\d{2}$')), findsOneWidget);
+
+    final clockCenter = tester.getCenter(
+      find.textContaining(RegExp(r'^\d{1,2}:\d{2}$')),
+    );
+    final barCenter = tester.getCenter(find.byTooltip('Productivity'));
+    expect(clockCenter.dy, closeTo(barCenter.dy, 1.0));
+
+    final spotifyCard = find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == 'Spotify',
+    );
+    final clockRect = tester.getRect(
+      find.textContaining(RegExp(r'^\d{1,2}:\d{2}$')),
+    );
+    expect(clockRect.left, closeTo(tester.getTopLeft(spotifyCard).dx, 0.5));
+
     expect(find.byTooltip('Productivity'), findsOneWidget);
     expect(find.byTooltip('Entertainment'), findsOneWidget);
     expect(find.byTooltip('Multimedia'), findsOneWidget);
@@ -83,9 +99,16 @@ void main() {
 
     expect(iconColor('Productivity'), Colors.white);
 
+    AnimatedPositioned highlight() =>
+        tester.widget<AnimatedPositioned>(find.byType(AnimatedPositioned));
+
+    final initialLeft = highlight().left!;
+    expect(highlight().duration, const Duration(milliseconds: 320));
+
     await tester.tap(find.byTooltip('Entertainment'));
     await tester.pumpAndSettle();
 
+    expect(highlight().left, greaterThan(initialLeft));
     expect(iconColor('Entertainment'), Colors.white);
     expect(iconColor('Productivity'), isNot(Colors.white));
     expect(find.text('Spotify'), findsOneWidget);
