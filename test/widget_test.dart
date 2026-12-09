@@ -3,19 +3,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:win_deck/main.dart';
 
-Future<void> _openAppsPage(WidgetTester tester) async {
-  await tester.drag(find.byType(PageView), const Offset(0, -500));
-  await tester.pumpAndSettle();
-}
-
 void main() {
-  testWidgets('home screen shows the deck apps', (tester) async {
+  testWidgets('home screen shows the profile bar and deck apps', (
+    tester,
+  ) async {
     await tester.pumpWidget(const WinDeckApp());
 
-    expect(find.text('Control Panel'), findsOneWidget);
+    expect(find.byTooltip('Productivity'), findsOneWidget);
+    expect(find.byTooltip('Entertainment'), findsOneWidget);
+    expect(find.byTooltip('Multimedia'), findsOneWidget);
+    expect(find.byTooltip('System controls'), findsOneWidget);
+    expect(find.byTooltip('Custom profile'), findsOneWidget);
     expect(find.text('Connected'), findsOneWidget);
-
-    await _openAppsPage(tester);
 
     expect(find.text('Spotify'), findsOneWidget);
     expect(find.text('Chrome'), findsOneWidget);
@@ -27,25 +26,28 @@ void main() {
     expect(find.text('Task Manager'), findsOneWidget);
   });
 
-  testWidgets('portrait screen uses a two column app grid', (tester) async {
-    tester.view.physicalSize = const Size(360, 800);
+  testWidgets('landscape screen uses a four column app grid', (tester) async {
+    tester.view.physicalSize = const Size(900, 420);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(const WinDeckApp());
-    await _openAppsPage(tester);
 
     final spotify = tester.getCenter(find.text('Spotify'));
     final chrome = tester.getCenter(find.text('Chrome'));
     final vsCode = tester.getCenter(find.text('VS Code'));
+    final github = tester.getCenter(find.text('GitHub'));
+    final terminal = tester.getCenter(find.text('Terminal'));
 
     expect(chrome.dy, closeTo(spotify.dy, 0.5));
+    expect(vsCode.dy, closeTo(spotify.dy, 0.5));
+    expect(github.dy, closeTo(spotify.dy, 0.5));
     expect(chrome.dx, greaterThan(spotify.dx));
-    expect(vsCode.dy, greaterThan(spotify.dy));
+    expect(terminal.dy, greaterThan(spotify.dy));
   });
 
-  testWidgets('control panel shows the battery status', (tester) async {
+  testWidgets('top bar shows the battery status', (tester) async {
     const channel = MethodChannel('win_deck/battery');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -65,20 +67,27 @@ void main() {
     expect(find.text('87%'), findsOneWidget);
   });
 
-  testWidgets('dock selection glides to the tapped item', (tester) async {
+  testWidgets('tapping a profile selects it without hiding the apps', (
+    tester,
+  ) async {
     await tester.pumpWidget(const WinDeckApp());
 
-    AnimatedPositioned indicator() =>
-        tester.widget<AnimatedPositioned>(find.byType(AnimatedPositioned));
+    Color? iconColor(String label) => tester
+        .widget<Icon>(
+          find.descendant(
+            of: find.byTooltip(label),
+            matching: find.byType(Icon),
+          ),
+        )
+        .color;
 
-    final initialLeft = indicator().left!;
-    expect(indicator().duration, const Duration(milliseconds: 340));
+    expect(iconColor('Productivity'), Colors.white);
 
-    await tester.tap(find.byIcon(Icons.headphones_outlined));
-    await tester.pump();
-
-    expect(indicator().left, greaterThan(initialLeft));
-
+    await tester.tap(find.byTooltip('Entertainment'));
     await tester.pumpAndSettle();
+
+    expect(iconColor('Entertainment'), Colors.white);
+    expect(iconColor('Productivity'), isNot(Colors.white));
+    expect(find.text('Spotify'), findsOneWidget);
   });
 }
