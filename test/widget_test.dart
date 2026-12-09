@@ -17,13 +17,13 @@ void main() {
     final barCenter = tester.getCenter(find.byTooltip('Productivity'));
     expect(clockCenter.dy, closeTo(barCenter.dy, 1.0));
 
-    final spotifyCard = find.byWidgetPredicate(
-      (widget) => widget is Semantics && widget.properties.label == 'Spotify',
+    final chromeCard = find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == 'Chrome',
     );
     final clockRect = tester.getRect(
       find.textContaining(RegExp(r'^\d{1,2}:\d{2}$')),
     );
-    expect(clockRect.left, closeTo(tester.getTopLeft(spotifyCard).dx, 0.5));
+    expect(clockRect.left, closeTo(tester.getTopLeft(chromeCard).dx, 0.5));
 
     expect(find.byTooltip('Productivity'), findsOneWidget);
     expect(find.byTooltip('Entertainment'), findsOneWidget);
@@ -32,14 +32,15 @@ void main() {
     expect(find.byTooltip('Custom profile'), findsOneWidget);
     expect(find.text('Connected'), findsOneWidget);
 
-    expect(find.text('Spotify'), findsOneWidget);
     expect(find.text('Chrome'), findsOneWidget);
-    expect(find.text('VS Code'), findsOneWidget);
     expect(find.text('GitHub'), findsOneWidget);
-    expect(find.text('Terminal'), findsOneWidget);
+    expect(find.text('VS Code'), findsOneWidget);
     expect(find.text('ChatGPT'), findsOneWidget);
-    expect(find.text('Edge'), findsOneWidget);
-    expect(find.text('Task Manager'), findsOneWidget);
+    expect(find.text('Gemini'), findsOneWidget);
+    expect(find.text('Unity Hub'), findsOneWidget);
+    expect(find.text('File Explorer'), findsOneWidget);
+    expect(find.text('Claude'), findsOneWidget);
+    expect(find.text('Spotify'), findsNothing);
   });
 
   testWidgets('landscape screen uses a four column app grid', (tester) async {
@@ -50,17 +51,17 @@ void main() {
 
     await tester.pumpWidget(const WinDeckApp());
 
-    final spotify = tester.getCenter(find.text('Spotify'));
     final chrome = tester.getCenter(find.text('Chrome'));
-    final vsCode = tester.getCenter(find.text('VS Code'));
     final github = tester.getCenter(find.text('GitHub'));
-    final terminal = tester.getCenter(find.text('Terminal'));
+    final vsCode = tester.getCenter(find.text('VS Code'));
+    final chatGpt = tester.getCenter(find.text('ChatGPT'));
+    final gemini = tester.getCenter(find.text('Gemini'));
 
-    expect(chrome.dy, closeTo(spotify.dy, 0.5));
-    expect(vsCode.dy, closeTo(spotify.dy, 0.5));
-    expect(github.dy, closeTo(spotify.dy, 0.5));
-    expect(chrome.dx, greaterThan(spotify.dx));
-    expect(terminal.dy, greaterThan(spotify.dy));
+    expect(github.dy, closeTo(chrome.dy, 0.5));
+    expect(vsCode.dy, closeTo(chrome.dy, 0.5));
+    expect(chatGpt.dy, closeTo(chrome.dy, 0.5));
+    expect(github.dx, greaterThan(chrome.dx));
+    expect(gemini.dy, greaterThan(chrome.dy));
   });
 
   testWidgets('top bar shows the battery status', (tester) async {
@@ -106,11 +107,23 @@ void main() {
     expect(highlight().duration, const Duration(milliseconds: 320));
 
     await tester.tap(find.byTooltip('Entertainment'));
+    await tester.pump();
+
+    final spotifyCard = find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == 'Spotify',
+    );
+    final buttonCenter = tester.getCenter(find.byTooltip('Entertainment'));
+    final enteringSpotify = tester.getCenter(spotifyCard);
+    expect((enteringSpotify - buttonCenter).distance, lessThan(2.0));
+
     await tester.pumpAndSettle();
+    final restingSpotify = tester.getCenter(spotifyCard);
+    expect((restingSpotify - buttonCenter).distance, greaterThan(40));
 
     expect(highlight().left, greaterThan(initialLeft));
     expect(iconColor('Entertainment'), Colors.white);
     expect(iconColor('Productivity'), isNot(Colors.white));
     expect(find.text('Spotify'), findsOneWidget);
+    expect(find.text('Gemini'), findsNothing);
   });
 }

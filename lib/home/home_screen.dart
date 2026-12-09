@@ -14,6 +14,11 @@ const double _profileButtonHeight = 38;
 const double _profileButtonGap = 4;
 const Duration _profileSlideDuration = Duration(milliseconds: 320);
 
+const Duration _gridEntryDuration = Duration(milliseconds: 700);
+const Curve _gridEntryCurve = Cubic(0.22, 1, 0.36, 1);
+
+typedef _ProfileSelected = void Function(int index, Offset globalOrigin);
+
 class _ProfileSpec {
   const _ProfileSpec({required this.label, required this.icon});
 
@@ -36,11 +41,23 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen>
+    with SingleTickerProviderStateMixin {
   int _selectedApp = 0;
   int _selectedProfile = 0;
 
-  static const List<_DeckApp> _apps = [
+  static const List<_DeckApp> _productivityApps = [
+    _DeckApp(name: 'Chrome', asset: 'assets/icons/chrome.svg'),
+    _DeckApp(name: 'GitHub', asset: 'assets/icons/github.svg'),
+    _DeckApp(name: 'VS Code', asset: 'assets/icons/vscode.svg'),
+    _DeckApp(name: 'ChatGPT', asset: 'assets/icons/openai.svg'),
+    _DeckApp(name: 'Gemini', asset: 'assets/icons/gemini.svg'),
+    _DeckApp(name: 'Unity Hub', asset: 'assets/icons/unity.svg'),
+    _DeckApp(name: 'File Explorer', asset: 'assets/icons/fileexplorer.svg'),
+    _DeckApp(name: 'Claude', asset: 'assets/icons/claude.svg'),
+  ];
+
+  static const List<_DeckApp> _customApps = [
     _DeckApp(name: 'Spotify', asset: 'assets/icons/spotify.svg'),
     _DeckApp(name: 'Chrome', asset: 'assets/icons/chrome.svg'),
     _DeckApp(name: 'VS Code', asset: 'assets/icons/vscode.svg'),
@@ -50,6 +67,48 @@ class _HomeScreenState extends State<HomeScreen> {
     _DeckApp(name: 'Edge', asset: 'assets/icons/edge.svg'),
     _DeckApp(name: 'Task Manager', asset: 'assets/icons/taskmanager.png'),
   ];
+
+  static const Map<int, List<_DeckApp>> _appsByProfile = {
+    0: _productivityApps,
+    1: _customApps,
+    2: _customApps,
+    3: _customApps,
+    4: _customApps,
+  };
+
+  final GlobalKey _stackKey = GlobalKey();
+  late final AnimationController _gridEntryController;
+  Offset _entryOrigin = Offset.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _gridEntryController = AnimationController(
+      vsync: this,
+      duration: _gridEntryDuration,
+      value: 1,
+    );
+  }
+
+  @override
+  void dispose() {
+    _gridEntryController.dispose();
+    super.dispose();
+  }
+
+  void _selectProfile(int index, Offset globalOrigin) {
+    final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    final origin = stackBox != null
+        ? stackBox.globalToLocal(globalOrigin)
+        : globalOrigin;
+
+    setState(() {
+      _selectedProfile = index;
+      _selectedApp = 0;
+      _entryOrigin = origin;
+    });
+    _gridEntryController.forward(from: 0);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -80,7 +139,9 @@ class _HomeScreenState extends State<HomeScreen> {
               final gridWidth =
                   (width - horizontalPadding * 2).clamp(0.0, maxGridWidth) *
                   gridScale;
-              final rows = (_apps.length / columns).ceil();
+              final apps =
+                  _appsByProfile[_selectedProfile] ?? _productivityApps;
+              final rows = (apps.length / columns).ceil();
               // Left/right edge of the centered app grid, so the floating
               // overlay (clock and bar) lines up with the grid columns.
               final contentInset = (width - gridWidth) / 2;
@@ -99,8 +160,21 @@ class _HomeScreenState extends State<HomeScreen> {
               final cardHeight = cardWidth * 0.8 < fitCardHeight
                   ? cardWidth * 0.8
                   : fitCardHeight;
+              final wrapHeight = rows * cardHeight + (rows - 1) * gap;
+              final gridTop =
+                  topBarClearance + (availableHeight - wrapHeight) / 2;
+
+              Offset cardCenter(int index) {
+                final column = index % columns;
+                final row = index ~/ columns;
+                return Offset(
+                  contentInset + column * (cardWidth + gap) + cardWidth / 2,
+                  gridTop + row * (cardHeight + gap) + cardHeight / 2,
+                );
+              }
 
               return Stack(
+                key: _stackKey,
                 children: [
                   Positioned.fill(
                     child: Padding(
@@ -117,14 +191,20 @@ class _HomeScreenState extends State<HomeScreen> {
                             spacing: gap,
                             runSpacing: gap,
                             children: [
-                              for (var index = 0; index < _apps.length; index++)
-                                _AppCard(
-                                  app: _apps[index],
-                                  width: cardWidth,
-                                  height: cardHeight,
-                                  selected: _selectedApp == index,
-                                  onTap: () =>
-                                      setState(() => _selectedApp = index),
+                              for (var index = 0; index < apps.length; index++)
+                                _AppEntrance(
+                                  controller: _gridEntryController,
+                                  origin: _entryOrigin,
+                                  center: cardCenter(index),
+                                  cardSize: Size(cardWidth, cardHeight),
+                                  child: _AppCard(
+                                    app: apps[index],
+                                    width: cardWidth,
+                                    height: cardHeight,
+                                    selected: _selectedApp == index,
+                                    onTap: () =>
+                                        setState(() => _selectedApp = index),
+                                  ),
                                 ),
                             ],
                           ),
@@ -151,8 +231,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                           _ProfileBar(
                             selectedIndex: _selectedProfile,
-                            onSelected: (index) =>
-                                setState(() => _selectedProfile = index),
+                            onSelected: _selectProfile,
                           ),
                           const Expanded(child: SizedBox()),
                         ],
@@ -252,7 +331,7 @@ class _ProfileBar extends StatelessWidget {
   const _ProfileBar({required this.selectedIndex, required this.onSelected});
 
   final int selectedIndex;
-  final ValueChanged<int> onSelected;
+  final _ProfileSelected onSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -302,7 +381,7 @@ class _ProfileBar extends StatelessWidget {
                       _ProfileButton(
                         profile: _profiles[index],
                         selected: selectedIndex == index,
-                        onTap: () => onSelected(index),
+                        onTap: (origin) => onSelected(index, origin),
                       ),
                     ],
                   ],
@@ -329,7 +408,7 @@ class _ProfileButton extends StatefulWidget {
 
   final _ProfileSpec profile;
   final bool selected;
-  final VoidCallback onTap;
+  final ValueChanged<Offset> onTap;
 
   @override
   State<_ProfileButton> createState() => _ProfileButtonState();
@@ -373,6 +452,14 @@ class _ProfileButtonState extends State<_ProfileButton> {
     setState(() => _pressed = value);
   }
 
+  void _handleTap() {
+    final box = context.findRenderObject() as RenderBox?;
+    final origin = box != null && box.hasSize
+        ? box.localToGlobal(box.size.center(Offset.zero))
+        : Offset.zero;
+    widget.onTap(origin);
+  }
+
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
@@ -394,7 +481,7 @@ class _ProfileButtonState extends State<_ProfileButton> {
           onTapDown: (_) => _setPressed(true),
           onTapUp: (_) => _setPressed(false),
           onTapCancel: () => _setPressed(false),
-          onTap: widget.onTap,
+          onTap: _handleTap,
           child: Semantics(
             button: true,
             selected: selected,
@@ -686,6 +773,105 @@ class _BatteryGlyphPainter extends CustomPainter {
     return oldDelegate.level != level ||
         oldDelegate.color != color ||
         oldDelegate.charging != charging;
+  }
+}
+
+class _AppEntrance extends StatefulWidget {
+  const _AppEntrance({
+    required this.controller,
+    required this.origin,
+    required this.center,
+    required this.cardSize,
+    required this.child,
+  });
+
+  final Animation<double> controller;
+  final Offset origin;
+  final Offset center;
+  final Size cardSize;
+  final Widget child;
+
+  @override
+  State<_AppEntrance> createState() => _AppEntranceState();
+}
+
+class _AppEntranceState extends State<_AppEntrance> {
+  CurvedAnimation? _move;
+  CurvedAnimation? _fade;
+  Animation<Offset>? _slide;
+  Animation<double>? _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _buildAnimations();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AppEntrance oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.origin != widget.origin ||
+        oldWidget.center != widget.center ||
+        oldWidget.cardSize != widget.cardSize) {
+      _buildAnimations();
+    }
+  }
+
+  void _buildAnimations() {
+    _move?.dispose();
+    _fade?.dispose();
+
+    final delta = widget.origin - widget.center;
+    // Cards further from the clicked profile button start slightly later so
+    // the grid unfolds as a soft wave from the button, not one flat pop.
+    final delay = (delta.distance / 1300).clamp(0.0, 0.3);
+    final move = CurvedAnimation(
+      parent: widget.controller,
+      curve: Interval(delay, 1, curve: _gridEntryCurve),
+    );
+    final fade = CurvedAnimation(
+      parent: widget.controller,
+      curve: Interval(
+        delay,
+        math.min(1.0, delay + 0.32),
+        curve: Curves.easeOut,
+      ),
+    );
+
+    _move = move;
+    _fade = fade;
+    _slide = Tween<Offset>(
+      begin: Offset(
+        delta.dx / widget.cardSize.width,
+        delta.dy / widget.cardSize.height,
+      ),
+      end: Offset.zero,
+    ).animate(move);
+    _scale = Tween<double>(begin: 0.86, end: 1).animate(move);
+  }
+
+  @override
+  void dispose() {
+    _move?.dispose();
+    _fade?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SlideTransition(
+      position: _slide!,
+      child: ScaleTransition(
+        scale: _scale!,
+        child: FadeTransition(
+          opacity: _fade!,
+          // The card art is static during the flight, so cache it and let the
+          // compositor move/fade the cached layer instead of repainting it.
+          child: RepaintBoundary(child: widget.child),
+        ),
+      ),
+    );
   }
 }
 
