@@ -531,49 +531,23 @@ class _ConnectionPill extends StatelessWidget {
   Widget build(BuildContext context) {
     const green = Color(0xFF43DD82);
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: const Color(0xFF141619),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFF292C31)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.35),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: green,
-              boxShadow: [
-                BoxShadow(
-                  color: green.withValues(alpha: 0.55),
-                  blurRadius: 7,
-                  spreadRadius: 1,
-                ),
-              ],
+    return Semantics(
+      label: 'Connected',
+      child: Container(
+        width: 9,
+        height: 9,
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: green,
+          boxShadow: [
+            BoxShadow(
+              color: green.withValues(alpha: 0.55),
+              blurRadius: 7,
+              spreadRadius: 1,
             ),
-          ),
-          const SizedBox(width: 8),
-          const Text(
-            'Connected',
-            style: TextStyle(
-              color: Color(0xFFF0F1F3),
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              letterSpacing: 0.1,
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

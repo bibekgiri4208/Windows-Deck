@@ -30,7 +30,14 @@ void main() {
     expect(find.byTooltip('Multimedia'), findsOneWidget);
     expect(find.byTooltip('System controls'), findsOneWidget);
     expect(find.byTooltip('Custom profile'), findsOneWidget);
-    expect(find.text('Connected'), findsOneWidget);
+    expect(find.text('Connected'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics && widget.properties.label == 'Connected',
+      ),
+      findsOneWidget,
+    );
 
     expect(find.text('Chrome'), findsOneWidget);
     expect(find.text('GitHub'), findsOneWidget);
