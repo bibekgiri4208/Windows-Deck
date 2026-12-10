@@ -1,0 +1,707 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import 'pc_store.dart';
+
+/// Connection lifecycle for the WinDeck Windows agent.
+enum PcConnectionState { idle, discovering, connecting, pairing, connected }
+
+/// A PC that answered a discovery probe, or a manually entered address.
+class PcDevice {
+  const PcDevice({
+    required this.name,
+    required this.host,
+    required this.port,
+    this.paired = false,
+  });
+
+  final String name;
+  final String host;
+  final int port;
+  final bool paired;
+
+  String get address => '$host:$port';
+
+  @override
+  bool operator ==(Object other) =>
+      other is PcDevice && other.host == host && other.port == port;
+
+  @override
+  int get hashCode => Object.hash(host, port);
+}
+
+/// One physical drive reported by the agent.
+class PcDrive {
+  const PcDrive({
+    required this.name,
+    required this.label,
+    required this.type,
+    required this.totalBytes,
+    required this.freeBytes,
+  });
+
+  final String name;
+  final String label;
+  final String type;
+  final int totalBytes;
+  final int freeBytes;
+
+  int get usedBytes => (totalBytes - freeBytes).clamp(0, totalBytes);
+
+  double get usedFraction => totalBytes <= 0 ? 0 : usedBytes / totalBytes;
+
+  factory PcDrive.fromJson(Map<String, dynamic> json) {
+    return PcDrive(
+      name: json['name']?.toString() ?? '',
+      label: json['label']?.toString() ?? '',
+      type: json['type']?.toString() ?? '',
+      totalBytes: _asInt(json['totalBytes']),
+      freeBytes: _asInt(json['freeBytes']),
+    );
+  }
+}
+
+/// Snapshot pushed by the agent on the `telemetry` event.
+class PcTelemetry {
+  const PcTelemetry({
+    required this.machine,
+    required this.os,
+    required this.cpuPercent,
+    required this.memoryPercent,
+    required this.memoryUsedBytes,
+    required this.memoryTotalBytes,
+    required this.uptimeSeconds,
+    required this.drives,
+    required this.batteryPresent,
+    required this.batteryPercent,
+    required this.charging,
+    required this.receivedAt,
+  });
+
+  final String machine;
+  final String os;
+  final double cpuPercent;
+  final double memoryPercent;
+  final int memoryUsedBytes;
+  final int memoryTotalBytes;
+  final int uptimeSeconds;
+  final List<PcDrive> drives;
+  final bool batteryPresent;
+  final int? batteryPercent;
+  final bool charging;
+  final DateTime receivedAt;
+
+  factory PcTelemetry.fromJson(Map<String, dynamic> json) {
+    final memory = _asMap(json['memory']);
+    final battery = _asMap(json['battery']);
+    final drives = (json['drives'] as List? ?? const [])
+        .whereType<Map>()
+        .map((drive) => PcDrive.fromJson(drive.cast<String, dynamic>()))
+        .toList(growable: false);
+
+    final batteryPercent = _asNullableInt(battery['percent']);
+
+    return PcTelemetry(
+      machine: json['machine']?.toString() ?? 'Windows PC',
+      os: json['os']?.toString() ?? '',
+      cpuPercent: _asDouble(json['cpuPercent']).clamp(0, 100),
+      memoryPercent: _asDouble(memory['usedPercent']).clamp(0, 100),
+      memoryUsedBytes: _asInt(memory['usedBytes']),
+      memoryTotalBytes: _asInt(memory['totalBytes']),
+      uptimeSeconds: _asInt(json['uptimeSeconds']),
+      drives: drives,
+      batteryPresent: battery['present'] == true,
+      batteryPercent: batteryPercent,
+      charging: battery['charging'] == true,
+      receivedAt: DateTime.now(),
+    );
+  }
+}
+
+/// WebSocket client for the WinDeck Agent, plus UDP discovery.
+///
+/// The service is lazy: constructing it performs no network or storage work.
+/// Call [discover], [restoreSaved] or [connect] to make it active.
+class PcService extends ChangeNotifier {
+  PcService({Duration? discoveryWindow})
+    : _discoveryWindow = discoveryWindow ?? const Duration(milliseconds: 2000);
+
+  static const int discoveryPort = 47801;
+  static const int defaultPort = 47800;
+  static const String _keyHost = 'pc.host';
+  static const String _keyPort = 'pc.port';
+  static const String _keyName = 'pc.name';
+  static const String _keyToken = 'pc.token';
+
+  final Duration _discoveryWindow;
+  final List<PcDevice> _devices = [];
+  final Map<String, Completer<Map<String, dynamic>?>> _pending = {};
+
+  PcConnectionState _state = PcConnectionState.idle;
+  PcDevice? _device;
+  PcDevice? _savedDevice;
+  PcTelemetry? _telemetry;
+  String? _error;
+  String? _token;
+
+  WebSocket? _socket;
+  StreamSubscription<dynamic>? _socketSubscription;
+  Completer<bool>? _helloCompleter;
+  Completer<Map<String, dynamic>?>? _authCompleter;
+  Completer<Map<String, dynamic>?>? _pairCompleter;
+  int _nextRequestId = 0;
+  bool _disposed = false;
+  bool _telemetryEnabled = false;
+
+  PcConnectionState get state => _state;
+  List<PcDevice> get devices => List.unmodifiable(_devices);
+  PcDevice? get device => _device;
+  PcDevice? get savedDevice => _savedDevice;
+  PcTelemetry? get telemetry => _telemetry;
+  String? get error => _error;
+  bool get isConnected => _state == PcConnectionState.connected;
+  bool get isDiscovering => _state == PcConnectionState.discovering;
+
+  /// Reads the last successful pairing from local storage.
+  Future<void> restoreSaved() async {
+    final host = await PcStore.read(_keyHost);
+    final token = await PcStore.read(_keyToken);
+    if (host == null || host.isEmpty || token == null || token.isEmpty) {
+      return;
+    }
+
+    final port =
+        int.tryParse(await PcStore.read(_keyPort) ?? '') ?? defaultPort;
+    final name = await PcStore.read(_keyName);
+
+    _savedDevice = PcDevice(
+      name: name == null || name.isEmpty ? host : name,
+      host: host,
+      port: port,
+      paired: true,
+    );
+    _token = token;
+    _error = null;
+    _notify();
+  }
+
+  Future<bool> reconnectSaved() async {
+    final saved = _savedDevice;
+    if (saved == null) return false;
+    return connect(saved);
+  }
+
+  Future<void> forgetSaved() async {
+    _savedDevice = null;
+    _token = null;
+    _notify();
+    await Future.wait([
+      PcStore.remove(_keyHost),
+      PcStore.remove(_keyPort),
+      PcStore.remove(_keyName),
+      PcStore.remove(_keyToken),
+    ]);
+  }
+
+  /// Broadcasts a UDP probe and collects PC responses.
+  Future<List<PcDevice>> discover() async {
+    if (_disposed || _state == PcConnectionState.discovering) {
+      return devices;
+    }
+
+    _devices.clear();
+    _error = null;
+    _setState(PcConnectionState.discovering);
+
+    RawDatagramSocket? socket;
+    try {
+      socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      socket.broadcastEnabled = true;
+
+      final localSocket = socket;
+      socket.listen((event) {
+        if (event != RawSocketEvent.read) return;
+        final datagram = localSocket.receive();
+        if (datagram != null) {
+          _handleDiscoveryResponse(datagram);
+        }
+      });
+
+      final probe = utf8.encode('WINDECK_DISCOVER');
+      final targets = await _broadcastTargets();
+      final deadline = DateTime.now().add(_discoveryWindow);
+      while (DateTime.now().isBefore(deadline) && !_disposed) {
+        for (final target in targets) {
+          try {
+            localSocket.send(probe, target, discoveryPort);
+          } on SocketException {
+            // Some networks reject broadcasts; keep waiting for replies.
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+    } catch (error) {
+      _error = 'Could not search the network: ${_describe(error)}';
+    } finally {
+      socket?.close();
+      if (_state == PcConnectionState.discovering) {
+        _setState(PcConnectionState.idle);
+      }
+    }
+
+    return devices;
+  }
+
+  /// Opens the WebSocket and authenticates with a stored token when possible.
+  /// Returns true when fully connected; false means [state] is [pairing] (a
+  /// PIN is needed) or the connection failed (see [error]).
+  Future<bool> connect(PcDevice target) async {
+    if (_disposed) return false;
+
+    await _teardownSocket();
+    _device = target;
+    _error = null;
+    _telemetry = null;
+    _setState(PcConnectionState.connecting);
+
+    try {
+      final socket = await WebSocket.connect(
+        'ws://${target.host}:${target.port}/ws',
+      ).timeout(const Duration(seconds: 6));
+
+      _socket = socket;
+      _socketSubscription = socket.listen(
+        _handleMessage,
+        onDone: _handleSocketClosed,
+        onError: (Object _, StackTrace _) => _handleSocketClosed(),
+      );
+
+      final helloReceived = await _waitForHello();
+      if (!helloReceived) {
+        throw TimeoutException('The PC did not send a greeting.');
+      }
+
+      final token = await _tokenFor(target);
+      if (token != null && token.isNotEmpty) {
+        final authenticated = await _authenticate(token);
+        if (authenticated) {
+          _token = token;
+          _telemetry = null;
+          _setState(PcConnectionState.connected);
+          if (_telemetryEnabled) _subscribeTelemetry();
+          return true;
+        }
+      }
+
+      // Paired already or first run: ask the agent for a PIN handshake.
+      _setState(PcConnectionState.pairing);
+      return false;
+    } catch (error) {
+      _error = _describe(error);
+      await _teardownSocket();
+      _setState(PcConnectionState.idle);
+      return false;
+    }
+  }
+
+  /// Exchanges the 6-digit tray PIN for a long-lived token.
+  Future<bool> pair(String pin) async {
+    final target = _device;
+    final socket = _socket;
+    if (target == null || socket == null || pin.trim().isEmpty) {
+      return false;
+    }
+
+    _error = null;
+    _setState(PcConnectionState.pairing);
+
+    final completer = Completer<Map<String, dynamic>?>();
+    _pairCompleter = completer;
+    _send({'type': 'pair', 'pin': pin.trim(), 'device': _clientName});
+
+    Map<String, dynamic>? response;
+    try {
+      response = await completer.future.timeout(const Duration(seconds: 8));
+    } on TimeoutException {
+      _error = 'The PC did not answer the pairing request.';
+      _notify();
+      return false;
+    } finally {
+      _pairCompleter = null;
+    }
+
+    if (response == null) return false;
+
+    if (response['ok'] == true) {
+      final token = response['token']?.toString();
+      if (token != null && token.isNotEmpty) {
+        _token = token;
+        await _saveConnection(target, token);
+      }
+      _setState(PcConnectionState.connected);
+      if (_telemetryEnabled) _subscribeTelemetry();
+      return true;
+    }
+
+    _error = response['error']?.toString() ?? 'Pairing failed.';
+    _notify();
+    return false;
+  }
+
+  /// Sends a raw action and waits for the agent's result.
+  Future<Map<String, dynamic>?> invoke(
+    String action, {
+    Map<String, dynamic>? payload,
+  }) async {
+    if (_socket == null) return null;
+
+    final id = (++_nextRequestId).toString();
+    final completer = Completer<Map<String, dynamic>?>();
+    _pending[id] = completer;
+
+    _send({'id': id, 'type': 'invoke', 'action': action, 'payload': ?payload});
+
+    try {
+      return await completer.future.timeout(const Duration(seconds: 8));
+    } on TimeoutException {
+      _error = 'The PC did not confirm "$action".';
+      _notify();
+      return null;
+    } finally {
+      _pending.remove(id);
+    }
+  }
+
+  Future<bool> sendAction(
+    String action, {
+    Map<String, dynamic>? payload,
+  }) async {
+    final response = await invoke(action, payload: payload);
+    if (response == null) return false;
+    if (response['ok'] == true) return true;
+
+    _error = response['error']?.toString() ?? 'The action failed on the PC.';
+    _notify();
+    return false;
+  }
+
+  Future<bool> media(String command) =>
+      sendAction('action.media', payload: {'command': command});
+
+  Future<bool> hotkey(String keys) =>
+      sendAction('action.hotkey', payload: {'keys': keys});
+
+  Future<bool> launch(String path) =>
+      sendAction('action.launch', payload: {'path': path});
+
+  Future<bool> lockPc() => sendAction('action.lock');
+
+  Future<bool> sleepPc() => sendAction('action.sleep');
+
+  Future<void> disconnect() async {
+    await _teardownSocket();
+    _telemetry = null;
+    _error = null;
+    _setState(PcConnectionState.idle);
+  }
+
+  /// Telemetry streaming only runs while the PC panel is visible.
+  void setTelemetryEnabled(bool enabled) {
+    _telemetryEnabled = enabled;
+    if (!isConnected) return;
+
+    if (enabled) {
+      _subscribeTelemetry();
+    } else {
+      _send({'type': 'unsubscribe', 'event': 'telemetry'});
+      _telemetry = null;
+      _notify();
+    }
+  }
+
+  void clearError() {
+    if (_error == null) return;
+    _error = null;
+    _notify();
+  }
+
+  // --- Discovery -----------------------------------------------------------
+
+  /// Global broadcast plus the /24 subnet broadcast of every IPv4 interface,
+  /// since some access points filter 255.255.255.255.
+  Future<List<InternetAddress>> _broadcastTargets() async {
+    final targets = <InternetAddress>{InternetAddress('255.255.255.255')};
+
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLinkLocal: false,
+      );
+
+      for (final interface in interfaces) {
+        for (final address in interface.addresses) {
+          final bytes = address.rawAddress;
+          if (bytes.length == 4) {
+            targets.add(
+              InternetAddress('${bytes[0]}.${bytes[1]}.${bytes[2]}.255'),
+            );
+          }
+        }
+      }
+    } catch (_) {
+      // Keep the global broadcast only.
+    }
+
+    return targets.toList(growable: false);
+  }
+
+  void _handleDiscoveryResponse(Datagram datagram) {
+    try {
+      final decoded = jsonDecode(utf8.decode(datagram.data));
+      if (decoded is! Map) return;
+      final json = decoded.cast<String, dynamic>();
+      if (json['service'] != 'windeck') return;
+
+      final target = PcDevice(
+        name: json['name']?.toString() ?? datagram.address.address,
+        host: datagram.address.address,
+        port: _asInt(json['port'], fallback: defaultPort),
+        paired: json['paired'] == true,
+      );
+
+      if (_devices.contains(target)) return;
+      _devices.add(target);
+      _notify();
+    } on FormatException {
+      // Not one of our probes.
+    }
+  }
+
+  // --- Socket plumbing -----------------------------------------------------
+
+  Future<bool> _waitForHello() async {
+    _helloCompleter ??= Completer<bool>();
+
+    try {
+      return await _helloCompleter!.future.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      return false;
+    } finally {
+      _helloCompleter = null;
+    }
+  }
+
+  Future<bool> _authenticate(String token) async {
+    final completer = Completer<Map<String, dynamic>?>();
+    _authCompleter = completer;
+    _send({'type': 'auth', 'token': token});
+
+    Map<String, dynamic>? response;
+    try {
+      response = await completer.future.timeout(const Duration(seconds: 6));
+    } on TimeoutException {
+      return false;
+    } finally {
+      _authCompleter = null;
+    }
+
+    return response?['ok'] == true;
+  }
+
+  void _handleMessage(dynamic data) {
+    if (data is! String || _disposed) return;
+
+    Map<String, dynamic> message;
+    try {
+      final decoded = jsonDecode(data);
+      if (decoded is! Map) return;
+      message = decoded.cast<String, dynamic>();
+    } on FormatException {
+      return;
+    }
+
+    switch (message['type']) {
+      case 'hello':
+        final completer = _helloCompleter;
+        if (completer != null && !completer.isCompleted) {
+          completer.complete(true);
+        }
+      case 'authResult':
+        final auth = _authCompleter;
+        if (auth != null && !auth.isCompleted) {
+          auth.complete(message);
+          break;
+        }
+
+        final pairing = _pairCompleter;
+        if (pairing != null && !pairing.isCompleted) {
+          pairing.complete(message);
+        }
+      case 'result':
+        final id = message['id']?.toString();
+        if (id != null) {
+          _pending.remove(id)?.complete(message);
+        }
+      case 'event':
+        if (message['event'] == 'telemetry') {
+          final payload = message['payload'];
+          if (payload is Map) {
+            _telemetry = PcTelemetry.fromJson(payload.cast<String, dynamic>());
+            _notify();
+          }
+        }
+      case 'error':
+        _error = message['error']?.toString() ?? 'The PC reported an error.';
+        _notify();
+    }
+  }
+
+  void _handleSocketClosed() {
+    if (_disposed) return;
+
+    _socket = null;
+    _socketSubscription = null;
+    _telemetry = null;
+    _completePending();
+
+    if (_state != PcConnectionState.idle) {
+      _state = PcConnectionState.idle;
+      _error ??= 'Lost the connection to ${_device?.name ?? 'the PC'}.';
+      _notify();
+    }
+  }
+
+  void _send(Map<String, dynamic> message) {
+    final socket = _socket;
+    if (socket == null) return;
+    try {
+      socket.add(jsonEncode(message));
+    } on StateError {
+      // Socket closed between the check and the write.
+    }
+  }
+
+  void _subscribeTelemetry() {
+    _send({'type': 'subscribe', 'event': 'telemetry', 'intervalMs': 1000});
+  }
+
+  Future<void> _teardownSocket() async {
+    final subscription = _socketSubscription;
+    _socketSubscription = null;
+    await subscription?.cancel();
+
+    final socket = _socket;
+    _socket = null;
+    if (socket != null) {
+      try {
+        await socket.close();
+      } catch (_) {
+        // Already closed.
+      }
+    }
+
+    _completePending();
+  }
+
+  void _completePending() {
+    for (final completer in _pending.values) {
+      if (!completer.isCompleted) completer.complete(null);
+    }
+    _pending.clear();
+
+    final hello = _helloCompleter;
+    if (hello != null && !hello.isCompleted) hello.complete(false);
+    _helloCompleter = null;
+
+    final auth = _authCompleter;
+    if (auth != null && !auth.isCompleted) auth.complete(null);
+    _authCompleter = null;
+
+    final pairing = _pairCompleter;
+    if (pairing != null && !pairing.isCompleted) pairing.complete(null);
+    _pairCompleter = null;
+  }
+
+  // --- Persistence ---------------------------------------------------------
+
+  Future<String?> _tokenFor(PcDevice target) async {
+    final host = await PcStore.read(_keyHost);
+    final port = int.tryParse(await PcStore.read(_keyPort) ?? '');
+    if (host == target.host && port == target.port) {
+      return _token ?? await PcStore.read(_keyToken);
+    }
+
+    return null;
+  }
+
+  Future<void> _saveConnection(PcDevice target, String token) async {
+    _savedDevice = target;
+    _token = token;
+
+    await PcStore.write(_keyHost, target.host);
+    await PcStore.write(_keyPort, target.port.toString());
+    await PcStore.write(_keyName, target.name);
+    await PcStore.write(_keyToken, token);
+  }
+
+  // --- Helpers -------------------------------------------------------------
+
+  String get _clientName {
+    if (Platform.isAndroid) return 'Android device';
+    if (Platform.isIOS) return 'iPhone';
+    return Platform.localHostname;
+  }
+
+  void _setState(PcConnectionState value) {
+    _state = value;
+    _notify();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _socketSubscription?.cancel();
+    _socketSubscription = null;
+    _socket?.close();
+    _socket = null;
+    _completePending();
+    super.dispose();
+  }
+}
+
+Map<String, dynamic> _asMap(Object? value) {
+  if (value is Map) return value.cast<String, dynamic>();
+  return const {};
+}
+
+int _asInt(Object? value, {int fallback = 0}) {
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value) ?? fallback;
+  return fallback;
+}
+
+int? _asNullableInt(Object? value) {
+  if (value is num) return value.toInt();
+  if (value is String) return int.tryParse(value);
+  return null;
+}
+
+double _asDouble(Object? value) {
+  if (value is num) return value.toDouble();
+  if (value is String) return double.tryParse(value) ?? 0;
+  return 0;
+}
+
+String _describe(Object error) {
+  if (error is TimeoutException) return 'The PC did not respond in time.';
+  if (error is SocketException) return 'Could not reach the PC on the network.';
+  if (error is WebSocketException) return 'The PC closed the connection.';
+  return error.toString();
+}

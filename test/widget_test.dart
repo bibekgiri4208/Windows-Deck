@@ -34,7 +34,7 @@ void main() {
     expect(
       find.byWidgetPredicate(
         (widget) =>
-            widget is Semantics && widget.properties.label == 'Connected',
+            widget is Semantics && widget.properties.label == 'PC connection',
       ),
       findsOneWidget,
     );
@@ -48,6 +48,28 @@ void main() {
     expect(find.text('File Explorer'), findsOneWidget);
     expect(find.text('Claude'), findsOneWidget);
     expect(find.text('Spotify'), findsNothing);
+  });
+
+  testWidgets('connection dot opens the PC connection panel', (tester) async {
+    await tester.pumpWidget(const WinDeckApp());
+
+    final dot = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics && widget.properties.label == 'PC connection',
+    );
+    expect(dot, findsOneWidget);
+
+    await tester.tap(dot);
+    await tester.pumpAndSettle();
+
+    expect(find.text('PC CONNECTION'), findsOneWidget);
+    expect(find.text('Find my PC'), findsOneWidget);
+    expect(find.text('CONNECT BY ADDRESS'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Close PC panel'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('PC CONNECTION'), findsNothing);
   });
 
   testWidgets('landscape screen uses a four column app grid', (tester) async {

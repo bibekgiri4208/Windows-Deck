@@ -1,17 +1,96 @@
 # win_deck
 
-A new Flutter project.
+A Windows "Stream Deck" style dashboard. The Flutter app runs on a phone or
+tablet in landscape and controls a Windows PC through a small tray agent.
 
-## Getting Started
+```
+phone (Flutter)  ── WebSocket + UDP discovery over Wi-Fi ──  Windows tray agent (C#)
+```
 
-This project is a starting point for a Flutter application.
+The phone UI is `lib/`; the Windows agent is `agent/WinDeck.Agent/`.
 
-A few resources to get you started if this is your first Flutter project:
+## Run the phone app
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```bash
+flutter pub get
+flutter run
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+The app is landscape-only and keeps the screen awake while it is open.
+
+## Run the Windows agent
+
+Requires the .NET 10 SDK (or newer).
+
+```bash
+dotnet run --project agent/WinDeck.Agent
+```
+
+Or build a single executable:
+
+```bash
+dotnet publish agent/WinDeck.Agent -c Release -r win-x64 --self-contained false
+# agent/WinDeck.Agent/bin/Release/net10.0-windows/win-x64/publish/WinDeck.Agent.exe
+```
+
+The agent lives in the notification area and shows a pairing window the first
+time it starts (or when you pick **Show pairing code…** from the tray menu).
+
+### Pairing
+
+1. Run the agent on the PC. Allow it through the Windows Firewall prompt.
+2. On the phone, tap the connection dot at the right end of the top bar.
+3. Tap **Find my PC** (or type the address shown by the agent) and select the PC.
+4. Enter the 6-digit code from the agent window and tap **Pair**.
+
+The pairing token is stored on the phone, so later sessions reconnect with one
+tap. Both devices must be on the same Wi-Fi/LAN. The WebSocket is plain `ws://`
+on the local network; do not expose the port to the internet.
+
+## What the agent exposes
+
+| Action | Payload | Description |
+|---|---|---|
+| `system.ping` | – | Liveness check |
+| `system.info` | – | One-shot telemetry snapshot |
+| `action.media` | `{ "command": "playpause" \| "next" \| "prev" \| "stop" \| "mute" \| "volumeup" \| "volumedown" }` | Media / volume keys |
+| `action.hotkey` | `{ "keys": "ctrl+shift+s" }` | Any key combination |
+| `action.text` | `{ "text": "hello" }` | Types unicode text |
+| `action.launch` | `{ "path": "notepad", "args": "", "workingDirectory": "" }` | Launches an app or URL |
+| `action.lock` | – | Locks the workstation |
+| `action.sleep` | – | Suspends the PC |
+
+The phone subscribes to `telemetry` (CPU, memory, drives, battery, network) at a
+1-second interval. Messages are versioned with `protocol: 1` in the `hello`
+frame.
+
+Protocol example:
+
+```jsonc
+// phone → agent
+{ "id": "7", "type": "invoke", "action": "action.media", "payload": { "command": "playpause" } }
+
+// agent → phone
+{ "id": "7", "type": "result", "ok": true, "payload": { "sent": true } }
+```
+
+## Configuration
+
+The agent stores its settings in `%APPDATA%\WinDeck\agent.json`:
+
+- `port` — WebSocket port (default `47800`)
+- `discoveryPort` — UDP discovery port (default `47801`)
+- `displayName` — name shown on the phone
+- `authToken`, `pairingPin`, `pairedDevices`
+
+The phone's pairing token is stored in Android `SharedPreferences` through the
+existing `win_deck/storage` platform channel (no plugin dependency).
+
+## Project layout
+
+| Path | Purpose |
+|---|---|
+| `lib/home/` | Landscape dashboard, profile bar, app grid, PC panel |
+| `lib/pc/` | Discovery, WebSocket client, telemetry models, token storage |
+| `agent/WinDeck.Agent/` | C# tray agent: Kestrel WebSocket server, Win32 actions, WMI-free telemetry |
+| `android/` | Landscape lock, keep-screen-on, battery and storage channels |

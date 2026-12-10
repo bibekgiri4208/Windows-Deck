@@ -1,5 +1,6 @@
 package com.example.win_deck
 
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
@@ -10,7 +11,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    private val channelName = "win_deck/battery"
+    private val batteryChannel = "win_deck/battery"
+    private val storageChannel = "win_deck/storage"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,10 +24,38 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, batteryChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getBatteryStatus" -> result.success(readBatteryStatus())
+                    else -> result.notImplemented()
+                }
+            }
+
+        val preferences = getSharedPreferences("win_deck", Context.MODE_PRIVATE)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, storageChannel)
+            .setMethodCallHandler { call, result ->
+                val key = call.argument<String>("key")
+                if (key == null) {
+                    result.error("missing_key", "A storage key is required.", null)
+                    return@setMethodCallHandler
+                }
+
+                when (call.method) {
+                    "getString" -> result.success(preferences.getString(key, null))
+                    "setString" -> {
+                        val value = call.argument<String>("value")
+                        if (value == null) {
+                            result.error("missing_value", "A value is required.", null)
+                        } else {
+                            preferences.edit().putString(key, value).apply()
+                            result.success(null)
+                        }
+                    }
+                    "remove" -> {
+                        preferences.edit().remove(key).apply()
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }

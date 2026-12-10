@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../pc/pc_service.dart';
 import 'battery_service.dart';
+import 'pc_panel.dart';
 
 const Color _accentBlue = Color(0xFF2F86FF);
 const Color _accentBlueDeep = Color(0xFF125DF4);
@@ -78,7 +80,9 @@ class _HomeScreenState extends State<HomeScreen>
 
   final GlobalKey _stackKey = GlobalKey();
   late final AnimationController _gridEntryController;
+  late final PcService _pcService;
   Offset _entryOrigin = Offset.zero;
+  bool _pcPanelOpen = false;
 
   @override
   void initState() {
@@ -88,13 +92,19 @@ class _HomeScreenState extends State<HomeScreen>
       duration: _gridEntryDuration,
       value: 1,
     );
+    _pcService = PcService();
   }
 
   @override
   void dispose() {
     _gridEntryController.dispose();
+    _pcService.dispose();
     super.dispose();
   }
+
+  void _openPcPanel() => setState(() => _pcPanelOpen = true);
+
+  void _closePcPanel() => setState(() => _pcPanelOpen = false);
 
   void _selectProfile(int index, Offset globalOrigin) {
     final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
@@ -112,135 +122,154 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: ColoredBox(
-        color: Colors.black,
-        child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final height = constraints.maxHeight;
+    return PopScope(
+      canPop: !_pcPanelOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _pcPanelOpen) _closePcPanel();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: ColoredBox(
+          color: Colors.black,
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                final height = constraints.maxHeight;
 
-              final horizontalPadding = width >= 1400
-                  ? 48.0
-                  : width >= 800
-                  ? 32.0
-                  : 20.0;
-              final isLandscape = width > height;
-              final columns = isLandscape && width >= 560
-                  ? 4
-                  : width >= 300
-                  ? 2
-                  : 1;
-              final maxGridWidth = columns == 4 ? 1020.0 : 560.0;
-              final gap = columns == 4 ? 22.0 : 16.0;
-              const gridScale = 0.92;
-              final gridWidth =
-                  (width - horizontalPadding * 2).clamp(0.0, maxGridWidth) *
-                  gridScale;
-              final apps =
-                  _appsByProfile[_selectedProfile] ?? _productivityApps;
-              final rows = (apps.length / columns).ceil();
-              // Left/right edge of the centered app grid, so the floating
-              // overlay (clock and bar) lines up with the grid columns.
-              final contentInset = (width - gridWidth) / 2;
-              // Height reserved so the app grid never sits under the floating
-              // profile bar.
-              const topBarClearance = 84.0;
-              const bottomClearance = 24.0;
+                final horizontalPadding = width >= 1400
+                    ? 48.0
+                    : width >= 800
+                    ? 32.0
+                    : 20.0;
+                final isLandscape = width > height;
+                final columns = isLandscape && width >= 560
+                    ? 4
+                    : width >= 300
+                    ? 2
+                    : 1;
+                final maxGridWidth = columns == 4 ? 1020.0 : 560.0;
+                final gap = columns == 4 ? 22.0 : 16.0;
+                const gridScale = 0.92;
+                final gridWidth =
+                    (width - horizontalPadding * 2).clamp(0.0, maxGridWidth) *
+                    gridScale;
+                final apps =
+                    _appsByProfile[_selectedProfile] ?? _productivityApps;
+                final rows = (apps.length / columns).ceil();
+                // Left/right edge of the centered app grid, so the floating
+                // overlay (clock and bar) lines up with the grid columns.
+                final contentInset = (width - gridWidth) / 2;
+                // Height reserved so the app grid never sits under the floating
+                // profile bar.
+                const topBarClearance = 84.0;
+                const bottomClearance = 24.0;
 
-              final cardWidth = (gridWidth - gap * (columns - 1)) / columns;
-              final availableHeight =
-                  height - topBarClearance - bottomClearance;
-              final fitCardHeight = math.max(
-                48.0,
-                (availableHeight - gap * (rows - 1)) / rows,
-              );
-              final cardHeight = cardWidth * 0.8 < fitCardHeight
-                  ? cardWidth * 0.8
-                  : fitCardHeight;
-              final wrapHeight = rows * cardHeight + (rows - 1) * gap;
-              final gridTop =
-                  topBarClearance + (availableHeight - wrapHeight) / 2;
-
-              Offset cardCenter(int index) {
-                final column = index % columns;
-                final row = index ~/ columns;
-                return Offset(
-                  contentInset + column * (cardWidth + gap) + cardWidth / 2,
-                  gridTop + row * (cardHeight + gap) + cardHeight / 2,
+                final cardWidth = (gridWidth - gap * (columns - 1)) / columns;
+                final availableHeight =
+                    height - topBarClearance - bottomClearance;
+                final fitCardHeight = math.max(
+                  48.0,
+                  (availableHeight - gap * (rows - 1)) / rows,
                 );
-              }
+                final cardHeight = cardWidth * 0.8 < fitCardHeight
+                    ? cardWidth * 0.8
+                    : fitCardHeight;
+                final wrapHeight = rows * cardHeight + (rows - 1) * gap;
+                final gridTop =
+                    topBarClearance + (availableHeight - wrapHeight) / 2;
 
-              return Stack(
-                key: _stackKey,
-                children: [
-                  Positioned.fill(
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        top: topBarClearance,
-                        bottom: bottomClearance,
-                        left: horizontalPadding,
-                        right: horizontalPadding,
-                      ),
-                      child: Center(
-                        child: SizedBox(
-                          width: gridWidth,
-                          child: Wrap(
-                            spacing: gap,
-                            runSpacing: gap,
-                            children: [
-                              for (var index = 0; index < apps.length; index++)
-                                _AppEntrance(
-                                  controller: _gridEntryController,
-                                  origin: _entryOrigin,
-                                  center: cardCenter(index),
-                                  cardSize: Size(cardWidth, cardHeight),
-                                  child: _AppCard(
-                                    app: apps[index],
-                                    width: cardWidth,
-                                    height: cardHeight,
-                                    selected: _selectedApp == index,
-                                    onTap: () =>
-                                        setState(() => _selectedApp = index),
+                Offset cardCenter(int index) {
+                  final column = index % columns;
+                  final row = index ~/ columns;
+                  return Offset(
+                    contentInset + column * (cardWidth + gap) + cardWidth / 2,
+                    gridTop + row * (cardHeight + gap) + cardHeight / 2,
+                  );
+                }
+
+                return Stack(
+                  key: _stackKey,
+                  children: [
+                    Positioned.fill(
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          top: topBarClearance,
+                          bottom: bottomClearance,
+                          left: horizontalPadding,
+                          right: horizontalPadding,
+                        ),
+                        child: Center(
+                          child: SizedBox(
+                            width: gridWidth,
+                            child: Wrap(
+                              spacing: gap,
+                              runSpacing: gap,
+                              children: [
+                                for (
+                                  var index = 0;
+                                  index < apps.length;
+                                  index++
+                                )
+                                  _AppEntrance(
+                                    controller: _gridEntryController,
+                                    origin: _entryOrigin,
+                                    center: cardCenter(index),
+                                    cardSize: Size(cardWidth, cardHeight),
+                                    child: _AppCard(
+                                      app: apps[index],
+                                      width: cardWidth,
+                                      height: cardHeight,
+                                      selected: _selectedApp == index,
+                                      onTap: () =>
+                                          setState(() => _selectedApp = index),
+                                    ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    top: 14,
-                    left: contentInset,
-                    right: contentInset,
-                    child: IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: const _Clock(),
+                    Positioned(
+                      top: 14,
+                      left: contentInset,
+                      right: contentInset,
+                      child: IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: const _Clock(),
+                                ),
                               ),
                             ),
-                          ),
-                          _ProfileBar(
-                            selectedIndex: _selectedProfile,
-                            onSelected: _selectProfile,
-                          ),
-                          const Expanded(child: SizedBox()),
-                        ],
+                            _ProfileBar(
+                              selectedIndex: _selectedProfile,
+                              onSelected: _selectProfile,
+                              pcService: _pcService,
+                              onPcTap: _openPcPanel,
+                            ),
+                            const Expanded(child: SizedBox()),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              );
-            },
+                    if (_pcPanelOpen)
+                      Positioned.fill(
+                        child: PcPanel(
+                          service: _pcService,
+                          onClose: _closePcPanel,
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -328,10 +357,17 @@ class _ClockState extends State<_Clock> {
 }
 
 class _ProfileBar extends StatelessWidget {
-  const _ProfileBar({required this.selectedIndex, required this.onSelected});
+  const _ProfileBar({
+    required this.selectedIndex,
+    required this.onSelected,
+    required this.pcService,
+    required this.onPcTap,
+  });
 
   final int selectedIndex;
   final _ProfileSelected onSelected;
+  final PcService pcService;
+  final VoidCallback onPcTap;
 
   @override
   Widget build(BuildContext context) {
@@ -392,7 +428,11 @@ class _ProfileBar extends StatelessWidget {
           const SizedBox(width: 10),
           const _BatteryPill(),
           const SizedBox(width: 8),
-          const _ConnectionPill(),
+          AnimatedBuilder(
+            animation: pcService,
+            builder: (context, _) =>
+                _ConnectionPill(state: pcService.state, onTap: onPcTap),
+          ),
         ],
       ),
     );
@@ -525,28 +565,63 @@ class _ProfileButtonState extends State<_ProfileButton> {
 }
 
 class _ConnectionPill extends StatelessWidget {
-  const _ConnectionPill();
+  const _ConnectionPill({required this.state, required this.onTap});
+
+  final PcConnectionState state;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     const green = Color(0xFF43DD82);
+    const amber = Color(0xFFFFB454);
 
-    return Semantics(
-      label: 'Connected',
-      child: Container(
-        width: 9,
-        height: 9,
-        margin: const EdgeInsets.symmetric(horizontal: 4),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: green,
-          boxShadow: [
-            BoxShadow(
-              color: green.withValues(alpha: 0.55),
-              blurRadius: 7,
-              spreadRadius: 1,
+    final color = switch (state) {
+      PcConnectionState.connected => green,
+      PcConnectionState.discovering ||
+      PcConnectionState.connecting ||
+      PcConnectionState.pairing => amber,
+      PcConnectionState.idle => green.withValues(alpha: 0.35),
+    };
+    final glow = state != PcConnectionState.idle;
+
+    final label = switch (state) {
+      PcConnectionState.connected => 'PC connected',
+      PcConnectionState.discovering => 'Searching for a PC',
+      PcConnectionState.connecting => 'Connecting to a PC',
+      PcConnectionState.pairing => 'PC pairing in progress',
+      PcConnectionState.idle => 'PC offline',
+    };
+
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        label: 'PC connection',
+        button: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOut,
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: color,
+                boxShadow: glow
+                    ? [
+                        BoxShadow(
+                          color: color.withValues(alpha: 0.55),
+                          blurRadius: 7,
+                          spreadRadius: 1,
+                        ),
+                      ]
+                    : null,
+              ),
             ),
-          ],
+          ),
         ),
       ),
     );
