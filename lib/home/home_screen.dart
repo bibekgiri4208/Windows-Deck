@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../pc/pc_service.dart';
 import 'battery_service.dart';
 import 'pc_panel.dart';
+import 'pc_status_panel.dart';
 
 const Color _accentBlue = Color(0xFF2F86FF);
 const Color _accentBlueDeep = Color(0xFF125DF4);
@@ -83,6 +84,7 @@ class _HomeScreenState extends State<HomeScreen>
   late final PcService _pcService;
   Offset _entryOrigin = Offset.zero;
   bool _pcPanelOpen = false;
+  bool _pcStatsOpen = false;
 
   @override
   void initState() {
@@ -102,9 +104,19 @@ class _HomeScreenState extends State<HomeScreen>
     super.dispose();
   }
 
-  void _openPcPanel() => setState(() => _pcPanelOpen = true);
+  void _openPcPanel() => setState(() {
+    _pcPanelOpen = true;
+    _pcStatsOpen = false;
+  });
 
   void _closePcPanel() => setState(() => _pcPanelOpen = false);
+
+  void _openPcStats() => setState(() {
+    _pcStatsOpen = true;
+    _pcPanelOpen = false;
+  });
+
+  void _closePcStats() => setState(() => _pcStatsOpen = false);
 
   void _selectProfile(int index, Offset globalOrigin) {
     final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
@@ -122,13 +134,21 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   Widget build(BuildContext context) {
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+
     return PopScope(
-      canPop: !_pcPanelOpen,
+      canPop: !_pcPanelOpen && !_pcStatsOpen,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _pcPanelOpen) _closePcPanel();
+        if (didPop) return;
+        if (_pcStatsOpen) {
+          _closePcStats();
+        } else if (_pcPanelOpen) {
+          _closePcPanel();
+        }
       },
       child: Scaffold(
         backgroundColor: Colors.black,
+        resizeToAvoidBottomInset: false,
         body: ColoredBox(
           color: Colors.black,
           child: SafeArea(
@@ -200,32 +220,35 @@ class _HomeScreenState extends State<HomeScreen>
                           right: horizontalPadding,
                         ),
                         child: Center(
-                          child: SizedBox(
-                            width: gridWidth,
-                            child: Wrap(
-                              spacing: gap,
-                              runSpacing: gap,
-                              children: [
-                                for (
-                                  var index = 0;
-                                  index < apps.length;
-                                  index++
-                                )
-                                  _AppEntrance(
-                                    controller: _gridEntryController,
-                                    origin: _entryOrigin,
-                                    center: cardCenter(index),
-                                    cardSize: Size(cardWidth, cardHeight),
-                                    child: _AppCard(
-                                      app: apps[index],
-                                      width: cardWidth,
-                                      height: cardHeight,
-                                      selected: _selectedApp == index,
-                                      onTap: () =>
-                                          setState(() => _selectedApp = index),
+                          child: SingleChildScrollView(
+                            child: SizedBox(
+                              width: gridWidth,
+                              child: Wrap(
+                                spacing: gap,
+                                runSpacing: gap,
+                                children: [
+                                  for (
+                                    var index = 0;
+                                    index < apps.length;
+                                    index++
+                                  )
+                                    _AppEntrance(
+                                      controller: _gridEntryController,
+                                      origin: _entryOrigin,
+                                      center: cardCenter(index),
+                                      cardSize: Size(cardWidth, cardHeight),
+                                      child: _AppCard(
+                                        app: apps[index],
+                                        width: cardWidth,
+                                        height: cardHeight,
+                                        selected: _selectedApp == index,
+                                        onTap: () => setState(
+                                          () => _selectedApp = index,
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -248,11 +271,23 @@ class _HomeScreenState extends State<HomeScreen>
                                 ),
                               ),
                             ),
-                            _ProfileBar(
-                              selectedIndex: _selectedProfile,
-                              onSelected: _selectProfile,
-                              pcService: _pcService,
-                              onPcTap: _openPcPanel,
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: math.min(
+                                  gridWidth,
+                                  math.max(180, gridWidth - 110),
+                                ),
+                              ),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: _ProfileBar(
+                                  selectedIndex: _selectedProfile,
+                                  onSelected: _selectProfile,
+                                  pcService: _pcService,
+                                  onPcTap: _openPcPanel,
+                                  onPcStatusTap: _openPcStats,
+                                ),
+                              ),
                             ),
                             const Expanded(child: SizedBox()),
                           ],
@@ -264,6 +299,19 @@ class _HomeScreenState extends State<HomeScreen>
                         child: PcPanel(
                           service: _pcService,
                           onClose: _closePcPanel,
+                          keyboardInset: keyboardInset,
+                        ),
+                      ),
+                    if (_pcStatsOpen)
+                      Positioned.fill(
+                        child: PcStatsPanel(
+                          service: _pcService,
+                          onClose: _closePcStats,
+                          keyboardInset: keyboardInset,
+                          onConnect: () {
+                            _closePcStats();
+                            _openPcPanel();
+                          },
                         ),
                       ),
                   ],
@@ -362,12 +410,14 @@ class _ProfileBar extends StatelessWidget {
     required this.onSelected,
     required this.pcService,
     required this.onPcTap,
+    required this.onPcStatusTap,
   });
 
   final int selectedIndex;
   final _ProfileSelected onSelected;
   final PcService pcService;
   final VoidCallback onPcTap;
+  final VoidCallback onPcStatusTap;
 
   @override
   Widget build(BuildContext context) {
@@ -426,12 +476,29 @@ class _ProfileBar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 10),
-          const _BatteryPill(),
-          const SizedBox(width: 8),
           AnimatedBuilder(
             animation: pcService,
-            builder: (context, _) =>
-                _ConnectionPill(state: pcService.state, onTap: onPcTap),
+            builder: (context, _) {
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const _BatteryPill(),
+                  const SizedBox(width: 8),
+                  _PcConnectButton(state: pcService.state, onTap: onPcTap),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.centerLeft,
+                    child: pcService.isConnected
+                        ? Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: _PcStatusButton(onTap: onPcStatusTap),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -564,8 +631,8 @@ class _ProfileButtonState extends State<_ProfileButton> {
   }
 }
 
-class _ConnectionPill extends StatelessWidget {
-  const _ConnectionPill({required this.state, required this.onTap});
+class _PcConnectButton extends StatelessWidget {
+  const _PcConnectButton({required this.state, required this.onTap});
 
   final PcConnectionState state;
   final VoidCallback onTap;
@@ -574,51 +641,128 @@ class _ConnectionPill extends StatelessWidget {
   Widget build(BuildContext context) {
     const green = Color(0xFF43DD82);
     const amber = Color(0xFFFFB454);
+    const grey = Color(0xFF8A929E);
 
-    final color = switch (state) {
-      PcConnectionState.connected => green,
-      PcConnectionState.discovering ||
-      PcConnectionState.connecting ||
-      PcConnectionState.pairing => amber,
-      PcConnectionState.idle => green.withValues(alpha: 0.35),
+    final (color, label) = switch (state) {
+      PcConnectionState.connected => (green, 'Connected'),
+      PcConnectionState.discovering => (amber, 'Searching'),
+      PcConnectionState.connecting => (amber, 'Linking'),
+      PcConnectionState.pairing => (amber, 'Pairing'),
+      PcConnectionState.idle => (grey, 'Connect'),
     };
-    final glow = state != PcConnectionState.idle;
 
-    final label = switch (state) {
-      PcConnectionState.connected => 'PC connected',
-      PcConnectionState.discovering => 'Searching for a PC',
-      PcConnectionState.connecting => 'Connecting to a PC',
-      PcConnectionState.pairing => 'PC pairing in progress',
-      PcConnectionState.idle => 'PC offline',
-    };
+    final connected = state == PcConnectionState.connected;
+    final active = state != PcConnectionState.idle;
+    final foreground = connected
+        ? const Color(0xFFD9FBE6)
+        : const Color(0xFFB7BEC8);
 
     return Tooltip(
-      message: label,
+      message: 'PC connection',
       child: Semantics(
         label: 'PC connection',
         button: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(12),
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 300),
+              duration: const Duration(milliseconds: 260),
               curve: Curves.easeOut,
-              width: 9,
-              height: 9,
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
               decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: color,
-                boxShadow: glow
-                    ? [
-                        BoxShadow(
-                          color: color.withValues(alpha: 0.55),
-                          blurRadius: 7,
-                          spreadRadius: 1,
+                color: connected
+                    ? green.withValues(alpha: 0.12)
+                    : Colors.white.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: connected
+                      ? green.withValues(alpha: 0.32)
+                      : Colors.white.withValues(alpha: 0.09),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOut,
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: color,
+                      boxShadow: active
+                          ? [
+                              BoxShadow(
+                                color: color.withValues(alpha: 0.5),
+                                blurRadius: 6,
+                                spreadRadius: 1,
+                              ),
+                            ]
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    width: 66,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      child: Text(
+                        label,
+                        key: ValueKey(label),
+                        maxLines: 1,
+                        overflow: TextOverflow.clip,
+                        style: TextStyle(
+                          color: foreground,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.1,
                         ),
-                      ]
-                    : null,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PcStatusButton extends StatelessWidget {
+  const _PcStatusButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'PC status',
+      child: Semantics(
+        label: 'PC status',
+        button: true,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              width: 32,
+              height: 32,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
+              ),
+              child: const Icon(
+                Icons.monitor_heart_outlined,
+                size: 16,
+                color: Color(0xFFB7BEC8),
               ),
             ),
           ),
@@ -949,8 +1093,11 @@ class _AppCardState extends State<_AppCard> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
-    final iconSize = (widget.height * 0.47).clamp(54.0, 88.0);
-    final labelSize = (widget.width * 0.076).clamp(13.5, 18.0);
+    final iconSize = (widget.height * 0.44).clamp(18.0, 88.0);
+    final labelSize = (math.min(widget.width, widget.height) * 0.12).clamp(
+      9.0,
+      18.0,
+    );
 
     return Semantics(
       button: true,
@@ -1023,7 +1170,7 @@ class _AppCardState extends State<_AppCard> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       _AppIcon(app: widget.app, size: iconSize),
-                      SizedBox(height: iconSize * 0.105),
+                      SizedBox(height: (iconSize * 0.1).clamp(2.0, 9.0)),
                       Text(
                         widget.app.name,
                         maxLines: 1,

@@ -16,10 +16,16 @@ const Color _pcRed = Color(0xFFFF6B6B);
 /// Full-screen overlay for discovering, pairing with and controlling the
 /// WinDeck Agent running on the PC.
 class PcPanel extends StatefulWidget {
-  const PcPanel({super.key, required this.service, required this.onClose});
+  const PcPanel({
+    super.key,
+    required this.service,
+    required this.onClose,
+    this.keyboardInset = 0,
+  });
 
   final PcService service;
   final VoidCallback onClose;
+  final double keyboardInset;
 
   @override
   State<PcPanel> createState() => _PcPanelState();
@@ -81,13 +87,26 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
               Positioned.fill(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    final width = math.min(constraints.maxWidth - 40, 1040.0);
-                    final height = math.min(constraints.maxHeight - 28, 600.0);
+                    final available = math.max(
+                      0.0,
+                      constraints.maxHeight - widget.keyboardInset,
+                    );
+                    final width = math.max(
+                      240.0,
+                      math.min(constraints.maxWidth - 40, 1040.0),
+                    );
+                    final height = available < 160
+                        ? available
+                        : math.min(available - 28, 600.0);
+                    final compact = height < 320;
 
-                    return Center(
-                      child: ScaleTransition(
-                        scale: _scale,
-                        child: _frame(width, height),
+                    return Padding(
+                      padding: EdgeInsets.only(bottom: widget.keyboardInset),
+                      child: Center(
+                        child: ScaleTransition(
+                          scale: _scale,
+                          child: _frame(width, height, compact),
+                        ),
                       ),
                     );
                   },
@@ -100,7 +119,7 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
     );
   }
 
-  Widget _frame(double width, double height) {
+  Widget _frame(double width, double height, bool compact) {
     return Container(
       width: width,
       height: height,
@@ -124,11 +143,16 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
         borderRadius: BorderRadius.circular(26),
         child: Column(
           children: [
-            _header(),
+            _header(compact),
             const Divider(height: 1, color: _panelBorder),
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+                padding: EdgeInsets.fromLTRB(
+                  compact ? 16 : 24,
+                  compact ? 12 : 20,
+                  compact ? 16 : 24,
+                  compact ? 14 : 20,
+                ),
                 child: widget.service.isConnected
                     ? _connectedBody()
                     : _setupBody(),
@@ -140,41 +164,49 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
     );
   }
 
-  Widget _header() {
+  Widget _header(bool compact) {
     final connected = widget.service.isConnected;
     final name = widget.service.device?.name;
     final status = _statusLabel(widget.service.state);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 18, 16, 16),
+      padding: compact
+          ? const EdgeInsets.fromLTRB(16, 8, 8, 8)
+          : const EdgeInsets.fromLTRB(24, 18, 16, 16),
       child: Row(
         children: [
           Container(
-            width: 44,
-            height: 44,
+            width: compact ? 36 : 44,
+            height: compact ? 36 : 44,
             decoration: BoxDecoration(
               color: _accent.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(compact ? 11 : 14),
               border: Border.all(color: _accent.withValues(alpha: 0.32)),
             ),
-            child: const Icon(Icons.computer_rounded, color: _accent, size: 22),
+            child: Icon(
+              Icons.computer_rounded,
+              color: _accent,
+              size: compact ? 18 : 22,
+            ),
           ),
-          const SizedBox(width: 14),
+          SizedBox(width: compact ? 10 : 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
-                  'PC CONNECTION',
-                  style: TextStyle(
-                    color: _panelMuted,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 1.8,
+                if (!compact) ...[
+                  const Text(
+                    'PC CONNECTION',
+                    style: TextStyle(
+                      color: _panelMuted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 1.8,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 3),
+                  const SizedBox(height: 3),
+                ],
                 Text(
                   connected
                       ? (name ?? 'Windows PC')
@@ -183,9 +215,9 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
                             : 'Connect to $name'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xFFF3F5F8),
-                    fontSize: 19,
+                  style: TextStyle(
+                    color: const Color(0xFFF3F5F8),
+                    fontSize: compact ? 15 : 19,
                     fontWeight: FontWeight.w600,
                     letterSpacing: -0.2,
                   ),
@@ -200,6 +232,7 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
             onPressed: widget.onClose,
             icon: const Icon(Icons.close_rounded, size: 20),
             color: const Color(0xFFC4C9D2),
+            visualDensity: compact ? VisualDensity.compact : null,
           ),
         ],
       ),
@@ -313,80 +346,42 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
     final service = widget.service;
     final telemetry = service.telemetry;
 
-    if (telemetry == null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const _WorkingRow(label: 'Connected. Waiting for telemetry…'),
-          if (service.error != null) ...[
-            const SizedBox(height: 16),
-            _ErrorText(service.error!),
-          ],
-        ],
-      );
-    }
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            _MetricCard(
-              icon: Icons.memory_rounded,
-              label: 'CPU',
-              value: '${telemetry.cpuPercent.round()}%',
-              detail: 'Processor load',
-              progress: telemetry.cpuPercent / 100,
-            ),
-            _MetricCard(
-              icon: Icons.developer_board_rounded,
-              label: 'Memory',
-              value: '${telemetry.memoryPercent.round()}%',
-              detail:
-                  '${_formatBytes(telemetry.memoryUsedBytes)} of '
-                  '${_formatBytes(telemetry.memoryTotalBytes)}',
-              progress: telemetry.memoryPercent / 100,
-            ),
-            _MetricCard(
-              icon: Icons.schedule_rounded,
-              label: 'Uptime',
-              value: _formatUptime(telemetry.uptimeSeconds),
-              detail: 'Since the last boot',
-            ),
-            _MetricCard(
-              icon: telemetry.batteryPresent
-                  ? Icons.battery_charging_full_rounded
-                  : Icons.power_rounded,
-              label: 'Power',
-              value: telemetry.batteryPresent
-                  ? '${telemetry.batteryPercent ?? '--'}%'
-                  : 'AC',
-              detail: telemetry.batteryPresent
-                  ? (telemetry.charging ? 'Charging' : 'On battery')
-                  : 'Desktop power',
-            ),
-          ],
-        ),
-        if (telemetry.drives.isNotEmpty) ...[
-          const SizedBox(height: 22),
-          const _SectionLabel('Storage'),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: _panelSurface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: _panelBorder),
+          ),
+          child: const Row(
             children: [
-              for (final drive in telemetry.drives) _DriveChip(drive: drive),
+              Icon(Icons.speed_rounded, size: 17, color: Color(0xFF8C95A2)),
+              SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  'Live CPU, memory, power and storage are in the Status view '
+                  'next to this button in the top bar.',
+                  style: TextStyle(
+                    color: Color(0xFF9AA1AC),
+                    fontSize: 12,
+                    height: 1.35,
+                  ),
+                ),
+              ),
             ],
           ),
-        ],
-        const SizedBox(height: 22),
+        ),
+        const SizedBox(height: 20),
         Row(
           children: [
             const Expanded(child: _SectionLabel('Controls')),
             Text(
-              '${telemetry.machine} · ${_formatClock(telemetry.receivedAt)}',
+              telemetry == null
+                  ? (service.device?.name ?? 'Connected')
+                  : '${telemetry.machine} · ${_formatClock(telemetry.receivedAt)}',
               style: const TextStyle(color: Color(0xFF6E7683), fontSize: 11.5),
             ),
           ],
@@ -745,23 +740,27 @@ class _PairingCard extends StatelessWidget {
           const SizedBox(height: 12),
           Row(
             children: [
-              SizedBox(
-                width: 190,
-                height: 42,
-                child: TextField(
-                  controller: controller,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(6),
-                  ],
-                  onSubmitted: (_) => onSubmit(),
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 4,
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 190),
+                  child: SizedBox(
+                    height: 42,
+                    child: TextField(
+                      controller: controller,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(6),
+                      ],
+                      onSubmitted: (_) => onSubmit(),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 4,
+                      ),
+                      decoration: _inputDecoration(hint: '000000'),
+                    ),
                   ),
-                  decoration: _inputDecoration(hint: '000000'),
                 ),
               ),
               const SizedBox(width: 10),
@@ -771,141 +770,6 @@ class _PairingCard extends StatelessWidget {
                   icon: Icons.lock_open_rounded,
                   label: 'Pair',
                   onPressed: onSubmit,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MetricCard extends StatelessWidget {
-  const _MetricCard({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.detail,
-    this.progress,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-  final String detail;
-  final double? progress;
-
-  @override
-  Widget build(BuildContext context) {
-    final clamped = progress?.clamp(0.0, 1.0);
-
-    return Container(
-      width: 210,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      decoration: BoxDecoration(
-        color: _panelSurface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _panelBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 14, color: const Color(0xFF8C95A2)),
-              const SizedBox(width: 6),
-              Text(
-                label.toUpperCase(),
-                style: const TextStyle(
-                  color: Color(0xFF8C95A2),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.2,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Color(0xFFF3F5F8),
-              fontSize: 22,
-              fontWeight: FontWeight.w600,
-              height: 1.1,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            detail,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Color(0xFF7E8794), fontSize: 11),
-          ),
-          if (clamped != null) ...[
-            const SizedBox(height: 9),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: clamped,
-                minHeight: 4,
-                backgroundColor: const Color(0xFF242830),
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  clamped >= 0.88 ? _pcRed : _accent,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _DriveChip extends StatelessWidget {
-  const _DriveChip({required this.drive});
-
-  final PcDrive drive;
-
-  @override
-  Widget build(BuildContext context) {
-    final label = drive.label.isEmpty ? 'Local disk' : drive.label;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        color: _panelSurface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _panelBorder),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.storage_rounded, size: 16, color: Color(0xFF8C95A2)),
-          const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '${drive.name}  $label',
-                style: const TextStyle(
-                  color: Color(0xFFE3E7EC),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 1),
-              Text(
-                '${_formatBytes(drive.freeBytes)} free of '
-                '${_formatBytes(drive.totalBytes)}',
-                style: const TextStyle(
-                  color: Color(0xFF7E8794),
-                  fontSize: 10.5,
                 ),
               ),
             ],
@@ -1130,33 +994,6 @@ InputDecoration _inputDecoration({required String hint, IconData? icon}) {
       borderSide: const BorderSide(color: _accent),
     ),
   );
-}
-
-String _formatBytes(int bytes) {
-  if (bytes <= 0) return '0 GB';
-
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  var value = bytes.toDouble();
-  var unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-
-  final decimals = value >= 100 || unit <= 1 ? 0 : 1;
-  return '${value.toStringAsFixed(decimals)} ${units[unit]}';
-}
-
-String _formatUptime(int seconds) {
-  if (seconds <= 0) return '—';
-
-  final days = seconds ~/ 86400;
-  final hours = (seconds % 86400) ~/ 3600;
-  final minutes = (seconds % 3600) ~/ 60;
-
-  if (days > 0) return '${days}d ${hours}h';
-  if (hours > 0) return '${hours}h ${minutes}m';
-  return '${minutes}m';
 }
 
 String _formatClock(DateTime time) {

@@ -50,7 +50,7 @@ void main() {
     expect(find.text('Spotify'), findsNothing);
   });
 
-  testWidgets('connection dot opens the PC connection panel', (tester) async {
+  testWidgets('Connect button opens the PC connection panel', (tester) async {
     await tester.pumpWidget(const WinDeckApp());
 
     final dot = find.byWidgetPredicate(
@@ -111,6 +111,46 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('87%'), findsOneWidget);
+  });
+
+  testWidgets('PC panel fits above the keyboard on a small phone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 360);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const WinDeckApp());
+
+    await tester.tap(find.byTooltip('PC connection'));
+    await tester.pumpAndSettle();
+
+    // Simulate the soft keyboard opening while the address field is focused.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 160);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Find my PC'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).last, '192.168.1.25');
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('deck stays responsive on a narrow phone', (tester) async {
+    tester.view.physicalSize = const Size(480, 300);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const WinDeckApp());
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Productivity'), findsOneWidget);
+    expect(find.text('Chrome'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('tapping a profile selects it without hiding the apps', (

@@ -154,7 +154,7 @@ class PcService extends ChangeNotifier {
   Completer<Map<String, dynamic>?>? _pairCompleter;
   int _nextRequestId = 0;
   bool _disposed = false;
-  bool _telemetryEnabled = false;
+  int _telemetryRequests = 0;
 
   PcConnectionState get state => _state;
   List<PcDevice> get devices => List.unmodifiable(_devices);
@@ -291,7 +291,7 @@ class PcService extends ChangeNotifier {
           _token = token;
           _telemetry = null;
           _setState(PcConnectionState.connected);
-          if (_telemetryEnabled) _subscribeTelemetry();
+          if (_telemetryRequests > 0) _subscribeTelemetry();
           return true;
         }
       }
@@ -342,7 +342,7 @@ class PcService extends ChangeNotifier {
         await _saveConnection(target, token);
       }
       _setState(PcConnectionState.connected);
-      if (_telemetryEnabled) _subscribeTelemetry();
+      if (_telemetryRequests > 0) _subscribeTelemetry();
       return true;
     }
 
@@ -408,17 +408,26 @@ class PcService extends ChangeNotifier {
     _setState(PcConnectionState.idle);
   }
 
-  /// Telemetry streaming only runs while the PC panel is visible.
+  /// Telemetry streaming only runs while a PC panel is visible.
+  ///
+  /// Counts the open panels instead of a single flag, because one panel can be
+  /// replaced by another within a single frame (init order is not guaranteed).
   void setTelemetryEnabled(bool enabled) {
-    _telemetryEnabled = enabled;
+    if (enabled) {
+      _telemetryRequests++;
+    } else if (_telemetryRequests > 0) {
+      _telemetryRequests--;
+    }
+
     if (!isConnected) return;
 
-    if (enabled) {
+    if (_telemetryRequests > 0) {
       _subscribeTelemetry();
     } else {
       _send({'type': 'unsubscribe', 'event': 'telemetry'});
+      // Do not notify here: this is called from a disposing widget, and a
+      // rebuild request during unmount throws "setState() called during build".
       _telemetry = null;
-      _notify();
     }
   }
 
@@ -512,6 +521,15 @@ class PcService extends ChangeNotifier {
   }
 
   void _handleMessage(dynamic data) {
+    // A malformed frame must never bubble up as an uncaught stream error.
+    try {
+      _handleMessageSafely(data);
+    } catch (_) {
+      // Ignore frames we cannot parse.
+    }
+  }
+
+  void _handleMessageSafely(dynamic data) {
     if (data is! String || _disposed) return;
 
     Map<String, dynamic> message;

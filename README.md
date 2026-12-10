@@ -39,10 +39,12 @@ time it starts (or when you pick **Show pairing code…** from the tray menu).
 ### Pairing
 
 1. Run the agent on the PC. Allow it through the Windows Firewall prompt.
-2. On the phone, tap the connection dot at the right end of the top bar.
+2. On the phone, tap **Connect** at the right end of the top bar.
 3. Tap **Find my PC** (or type the address shown by the agent) and select the PC.
 4. Enter the 6-digit code from the agent window and tap **Pair**.
 
+The button turns green and reads **Connected** once the link is up. Tap the
+status button next to it to open the live CPU, memory, power and storage view.
 The pairing token is stored on the phone, so later sessions reconnect with one
 tap. Both devices must be on the same Wi-Fi/LAN. The WebSocket is plain `ws://`
 on the local network; do not expose the port to the internet.
@@ -90,7 +92,7 @@ existing `win_deck/storage` platform channel (no plugin dependency).
 
 | Path | Purpose |
 |---|---|
-| `lib/home/` | Landscape dashboard, profile bar, app grid, PC panel |
+| `lib/home/` | Landscape dashboard, profile bar, app grid, PC connection panel, PC status view |
 | `lib/pc/` | Discovery, WebSocket client, telemetry models, token storage |
 | `agent/WinDeck.Agent/` | C# tray agent: Kestrel WebSocket server, Win32 actions, WMI-free telemetry |
 | `android/` | Landscape lock, keep-screen-on, battery and storage channels |
