@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../pc/pc_formats.dart';
 import '../pc/pc_service.dart';
 
 const Color _panelBackground = Color(0xFF0D0F12);
@@ -55,13 +56,11 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
       end: 1,
     ).animate(CurvedAnimation(parent: _entry, curve: Curves.easeOutCubic));
 
-    widget.service.setTelemetryEnabled(true);
     widget.service.restoreSaved();
   }
 
   @override
   void dispose() {
-    widget.service.setTelemetryEnabled(false);
     _pinController.dispose();
     _addressController.dispose();
     _entry.dispose();
@@ -362,8 +361,8 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
               SizedBox(width: 9),
               Expanded(
                 child: Text(
-                  'Live CPU, memory, power and storage are in the Status view '
-                  'next to this button in the top bar.',
+                  'Live CPU, memory, power and storage are in the System '
+                  'profile. Media controls are in Multimedia.',
                   style: TextStyle(
                     color: Color(0xFF9AA1AC),
                     fontSize: 12,
@@ -377,11 +376,11 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
         const SizedBox(height: 20),
         Row(
           children: [
-            const Expanded(child: _SectionLabel('Controls')),
+            const Expanded(child: _SectionLabel('System actions')),
             Text(
               telemetry == null
                   ? (service.device?.name ?? 'Connected')
-                  : '${telemetry.machine} · ${_formatClock(telemetry.receivedAt)}',
+                  : '${telemetry.machine} · ${formatClock(telemetry.receivedAt)}',
               style: const TextStyle(color: Color(0xFF6E7683), fontSize: 11.5),
             ),
           ],
@@ -391,44 +390,6 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
           spacing: 10,
           runSpacing: 10,
           children: [
-            _ActionButton(
-              icon: Icons.skip_previous_rounded,
-              label: 'Previous',
-              busy: _busyAction == 'previous',
-              onPressed: () => _run('previous', () => service.media('prev')),
-            ),
-            _ActionButton(
-              icon: Icons.play_arrow_rounded,
-              label: 'Play / Pause',
-              busy: _busyAction == 'play',
-              onPressed: () => _run('play', () => service.media('playpause')),
-            ),
-            _ActionButton(
-              icon: Icons.skip_next_rounded,
-              label: 'Next',
-              busy: _busyAction == 'next',
-              onPressed: () => _run('next', () => service.media('next')),
-            ),
-            _ActionButton(
-              icon: Icons.volume_down_rounded,
-              label: 'Volume −',
-              busy: _busyAction == 'volumedown',
-              onPressed: () =>
-                  _run('volumedown', () => service.media('volumedown')),
-            ),
-            _ActionButton(
-              icon: Icons.volume_off_rounded,
-              label: 'Mute',
-              busy: _busyAction == 'mute',
-              onPressed: () => _run('mute', () => service.media('mute')),
-            ),
-            _ActionButton(
-              icon: Icons.volume_up_rounded,
-              label: 'Volume +',
-              busy: _busyAction == 'volumeup',
-              onPressed: () =>
-                  _run('volumeup', () => service.media('volumeup')),
-            ),
             _ActionButton(
               icon: Icons.folder_open_rounded,
               label: 'Explorer',
@@ -994,10 +955,4 @@ InputDecoration _inputDecoration({required String hint, IconData? icon}) {
       borderSide: const BorderSide(color: _accent),
     ),
   );
-}
-
-String _formatClock(DateTime time) {
-  final hour = time.hour % 12 == 0 ? 12 : time.hour % 12;
-  final minute = time.minute.toString().padLeft(2, '0');
-  return '$hour:$minute ${time.hour < 12 ? 'AM' : 'PM'}';
 }

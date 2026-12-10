@@ -154,7 +154,6 @@ class PcService extends ChangeNotifier {
   Completer<Map<String, dynamic>?>? _pairCompleter;
   int _nextRequestId = 0;
   bool _disposed = false;
-  int _telemetryRequests = 0;
 
   PcConnectionState get state => _state;
   List<PcDevice> get devices => List.unmodifiable(_devices);
@@ -291,7 +290,7 @@ class PcService extends ChangeNotifier {
           _token = token;
           _telemetry = null;
           _setState(PcConnectionState.connected);
-          if (_telemetryRequests > 0) _subscribeTelemetry();
+          _subscribeTelemetry();
           return true;
         }
       }
@@ -342,7 +341,7 @@ class PcService extends ChangeNotifier {
         await _saveConnection(target, token);
       }
       _setState(PcConnectionState.connected);
-      if (_telemetryRequests > 0) _subscribeTelemetry();
+      _subscribeTelemetry();
       return true;
     }
 
@@ -406,29 +405,6 @@ class PcService extends ChangeNotifier {
     _telemetry = null;
     _error = null;
     _setState(PcConnectionState.idle);
-  }
-
-  /// Telemetry streaming only runs while a PC panel is visible.
-  ///
-  /// Counts the open panels instead of a single flag, because one panel can be
-  /// replaced by another within a single frame (init order is not guaranteed).
-  void setTelemetryEnabled(bool enabled) {
-    if (enabled) {
-      _telemetryRequests++;
-    } else if (_telemetryRequests > 0) {
-      _telemetryRequests--;
-    }
-
-    if (!isConnected) return;
-
-    if (_telemetryRequests > 0) {
-      _subscribeTelemetry();
-    } else {
-      _send({'type': 'unsubscribe', 'event': 'telemetry'});
-      // Do not notify here: this is called from a disposing widget, and a
-      // rebuild request during unmount throws "setState() called during build".
-      _telemetry = null;
-    }
   }
 
   void clearError() {

@@ -26,10 +26,8 @@ void main() {
     expect(clockRect.left, closeTo(tester.getTopLeft(chromeCard).dx, 0.5));
 
     expect(find.byTooltip('Productivity'), findsOneWidget);
-    expect(find.byTooltip('Entertainment'), findsOneWidget);
     expect(find.byTooltip('Multimedia'), findsOneWidget);
-    expect(find.byTooltip('System controls'), findsOneWidget);
-    expect(find.byTooltip('Custom profile'), findsOneWidget);
+    expect(find.byTooltip('System'), findsOneWidget);
     expect(find.text('Connected'), findsNothing);
     expect(
       find.byWidgetPredicate(
@@ -175,24 +173,40 @@ void main() {
     final initialLeft = highlight().left!;
     expect(highlight().duration, const Duration(milliseconds: 320));
 
-    await tester.tap(find.byTooltip('Entertainment'));
+    await tester.tap(find.byTooltip('Multimedia'));
     await tester.pump();
 
-    final spotifyCard = find.byWidgetPredicate(
-      (widget) => widget is Semantics && widget.properties.label == 'Spotify',
+    final mediaCard = find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == 'Previous',
     );
-    final buttonCenter = tester.getCenter(find.byTooltip('Entertainment'));
-    final enteringSpotify = tester.getCenter(spotifyCard);
-    expect((enteringSpotify - buttonCenter).distance, lessThan(2.0));
+    final buttonCenter = tester.getCenter(find.byTooltip('Multimedia'));
+    final enteringCard = tester.getCenter(mediaCard);
+    expect((enteringCard - buttonCenter).distance, lessThan(2.0));
 
     await tester.pumpAndSettle();
-    final restingSpotify = tester.getCenter(spotifyCard);
-    expect((restingSpotify - buttonCenter).distance, greaterThan(40));
+    final restingCard = tester.getCenter(mediaCard);
+    expect((restingCard - buttonCenter).distance, greaterThan(40));
 
     expect(highlight().left, greaterThan(initialLeft));
-    expect(iconColor('Entertainment'), Colors.white);
+    expect(iconColor('Multimedia'), Colors.white);
     expect(iconColor('Productivity'), isNot(Colors.white));
-    expect(find.text('Spotify'), findsOneWidget);
+    expect(find.text('Previous'), findsOneWidget);
+    expect(find.text('Play / Pause'), findsOneWidget);
+    expect(find.text('Next'), findsOneWidget);
     expect(find.text('Gemini'), findsNothing);
+  });
+
+  testWidgets('system profile shows live PC metrics', (tester) async {
+    await tester.pumpWidget(const WinDeckApp());
+
+    await tester.tap(find.byTooltip('System'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('CPU'), findsOneWidget);
+    expect(find.text('MEMORY'), findsOneWidget);
+    expect(find.text('UPTIME'), findsOneWidget);
+    expect(find.text('POWER'), findsOneWidget);
+    expect(find.text('Connect to your PC'), findsWidgets);
+    expect(tester.takeException(), isNull);
   });
 }

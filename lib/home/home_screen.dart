@@ -4,10 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../pc/pc_formats.dart';
 import '../pc/pc_service.dart';
 import 'battery_service.dart';
 import 'pc_panel.dart';
-import 'pc_status_panel.dart';
 
 const Color _accentBlue = Color(0xFF2F86FF);
 const Color _accentBlueDeep = Color(0xFF125DF4);
@@ -31,10 +31,57 @@ class _ProfileSpec {
 
 const List<_ProfileSpec> _profiles = [
   _ProfileSpec(label: 'Productivity', icon: Icons.work_outline_rounded),
-  _ProfileSpec(label: 'Entertainment', icon: Icons.sports_esports_outlined),
   _ProfileSpec(label: 'Multimedia', icon: Icons.play_circle_outline_rounded),
-  _ProfileSpec(label: 'System controls', icon: Icons.tune_rounded),
-  _ProfileSpec(label: 'Custom profile', icon: Icons.person_outline_rounded),
+  _ProfileSpec(label: 'System', icon: Icons.monitor_heart_outlined),
+];
+
+const int _productivityProfile = 0;
+const int _multimediaProfile = 1;
+const int _systemProfile = 2;
+
+class _MediaActionSpec {
+  const _MediaActionSpec({
+    required this.label,
+    required this.icon,
+    required this.command,
+  });
+
+  final String label;
+  final IconData icon;
+  final String command;
+}
+
+const List<_MediaActionSpec> _mediaActions = [
+  _MediaActionSpec(
+    label: 'Previous',
+    icon: Icons.skip_previous_rounded,
+    command: 'prev',
+  ),
+  _MediaActionSpec(
+    label: 'Play / Pause',
+    icon: Icons.play_arrow_rounded,
+    command: 'playpause',
+  ),
+  _MediaActionSpec(
+    label: 'Next',
+    icon: Icons.skip_next_rounded,
+    command: 'next',
+  ),
+  _MediaActionSpec(
+    label: 'Volume −',
+    icon: Icons.volume_down_rounded,
+    command: 'volumedown',
+  ),
+  _MediaActionSpec(
+    label: 'Mute',
+    icon: Icons.volume_off_rounded,
+    command: 'mute',
+  ),
+  _MediaActionSpec(
+    label: 'Volume +',
+    icon: Icons.volume_up_rounded,
+    command: 'volumeup',
+  ),
 ];
 
 class HomeScreen extends StatefulWidget {
@@ -60,31 +107,11 @@ class _HomeScreenState extends State<HomeScreen>
     _DeckApp(name: 'Claude', asset: 'assets/icons/claude.svg'),
   ];
 
-  static const List<_DeckApp> _customApps = [
-    _DeckApp(name: 'Spotify', asset: 'assets/icons/spotify.svg'),
-    _DeckApp(name: 'Chrome', asset: 'assets/icons/chrome.svg'),
-    _DeckApp(name: 'VS Code', asset: 'assets/icons/vscode.svg'),
-    _DeckApp(name: 'GitHub', asset: 'assets/icons/github.svg'),
-    _DeckApp(name: 'Terminal', customIcon: _CustomAppIcon.terminal),
-    _DeckApp(name: 'ChatGPT', asset: 'assets/icons/openai.svg'),
-    _DeckApp(name: 'Edge', asset: 'assets/icons/edge.svg'),
-    _DeckApp(name: 'Task Manager', asset: 'assets/icons/taskmanager.png'),
-  ];
-
-  static const Map<int, List<_DeckApp>> _appsByProfile = {
-    0: _productivityApps,
-    1: _customApps,
-    2: _customApps,
-    3: _customApps,
-    4: _customApps,
-  };
-
   final GlobalKey _stackKey = GlobalKey();
   late final AnimationController _gridEntryController;
   late final PcService _pcService;
   Offset _entryOrigin = Offset.zero;
   bool _pcPanelOpen = false;
-  bool _pcStatsOpen = false;
 
   @override
   void initState() {
@@ -104,19 +131,9 @@ class _HomeScreenState extends State<HomeScreen>
     super.dispose();
   }
 
-  void _openPcPanel() => setState(() {
-    _pcPanelOpen = true;
-    _pcStatsOpen = false;
-  });
+  void _openPcPanel() => setState(() => _pcPanelOpen = true);
 
   void _closePcPanel() => setState(() => _pcPanelOpen = false);
-
-  void _openPcStats() => setState(() {
-    _pcStatsOpen = true;
-    _pcPanelOpen = false;
-  });
-
-  void _closePcStats() => setState(() => _pcStatsOpen = false);
 
   void _selectProfile(int index, Offset globalOrigin) {
     final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
@@ -132,19 +149,139 @@ class _HomeScreenState extends State<HomeScreen>
     _gridEntryController.forward(from: 0);
   }
 
+  int get _deckItemCount => switch (_selectedProfile) {
+    _productivityProfile => _productivityApps.length,
+    _multimediaProfile => _mediaActions.length,
+    _ => 4 + (_pcService.telemetry?.drives.length ?? 0),
+  };
+
+  Widget _deckItem(int index, double width, double height) {
+    switch (_selectedProfile) {
+      case _multimediaProfile:
+        final action = _mediaActions[index];
+        return _DeckActionCard(
+          width: width,
+          height: height,
+          icon: action.icon,
+          label: action.label,
+          enabled: _pcService.isConnected,
+          selected: _selectedApp == index,
+          onTap: () => setState(() => _selectedApp = index),
+          onRun: () => _pcService.media(action.command),
+          onDisabledTap: _openPcPanel,
+        );
+
+      case _systemProfile:
+        return _systemCard(index, width, height);
+
+      default:
+        final app = _productivityApps[index];
+        return _AppCard(
+          app: app,
+          width: width,
+          height: height,
+          selected: _selectedApp == index,
+          onTap: () => setState(() => _selectedApp = index),
+        );
+    }
+  }
+
+  Widget _systemCard(int index, double width, double height) {
+    final telemetry = _pcService.telemetry;
+    final hasData = _pcService.isConnected && telemetry != null;
+    final drives = telemetry?.drives ?? const <PcDrive>[];
+    final fallback = _pcService.isConnected
+        ? 'Waiting for telemetry…'
+        : 'Connect to your PC';
+
+    if (index >= 4) {
+      final driveIndex = index - 4;
+      if (driveIndex < drives.length) {
+        final drive = drives[driveIndex];
+        final used = (drive.totalBytes - drive.freeBytes).clamp(
+          0,
+          drive.totalBytes,
+        );
+
+        return _DeckStatCard(
+          width: width,
+          height: height,
+          icon: Icons.storage_rounded,
+          label: 'Drive ${drive.name}',
+          value: formatBytes(drive.freeBytes),
+          detail: 'free of ${formatBytes(drive.totalBytes)}',
+          progress: drive.totalBytes <= 0 ? null : used / drive.totalBytes,
+          onTap: _openPcPanel,
+        );
+      }
+    }
+
+    return switch (index) {
+      0 => _DeckStatCard(
+        width: width,
+        height: height,
+        icon: Icons.memory_rounded,
+        label: 'CPU',
+        value: hasData ? '${telemetry.cpuPercent.round()}%' : '—',
+        detail: hasData ? 'Processor load' : fallback,
+        progress: hasData ? telemetry.cpuPercent / 100 : null,
+        onTap: _openPcPanel,
+      ),
+      1 => _DeckStatCard(
+        width: width,
+        height: height,
+        icon: Icons.developer_board_rounded,
+        label: 'Memory',
+        value: hasData ? '${telemetry.memoryPercent.round()}%' : '—',
+        detail: hasData
+            ? '${formatBytes(telemetry.memoryUsedBytes)} of '
+                  '${formatBytes(telemetry.memoryTotalBytes)}'
+            : fallback,
+        progress: hasData ? telemetry.memoryPercent / 100 : null,
+        onTap: _openPcPanel,
+      ),
+      2 => _DeckStatCard(
+        width: width,
+        height: height,
+        icon: Icons.schedule_rounded,
+        label: 'Uptime',
+        value: hasData ? formatUptime(telemetry.uptimeSeconds) : '—',
+        detail: hasData ? 'Since the last boot' : fallback,
+        onTap: _openPcPanel,
+      ),
+      _ => _DeckStatCard(
+        width: width,
+        height: height,
+        icon: telemetry?.batteryPresent == true
+            ? Icons.battery_charging_full_rounded
+            : Icons.power_rounded,
+        label: 'Power',
+        value: !hasData
+            ? '—'
+            : telemetry.batteryPresent
+            ? '${telemetry.batteryPercent ?? '--'}%'
+            : 'AC',
+        detail: !hasData
+            ? fallback
+            : telemetry.batteryPresent
+            ? (telemetry.charging ? 'Charging' : 'On battery')
+            : 'Desktop power',
+        progress: hasData && telemetry.batteryPresent
+            ? (telemetry.batteryPercent ?? 0) / 100
+            : null,
+        onTap: _openPcPanel,
+      ),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
     return PopScope(
-      canPop: !_pcPanelOpen && !_pcStatsOpen,
+      canPop: !_pcPanelOpen,
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        if (_pcStatsOpen) {
-          _closePcStats();
-        } else if (_pcPanelOpen) {
-          _closePcPanel();
-        }
+        if (!didPop && _pcPanelOpen) _closePcPanel();
       },
       child: Scaffold(
         backgroundColor: Colors.black,
@@ -174,9 +311,6 @@ class _HomeScreenState extends State<HomeScreen>
                 final gridWidth =
                     (width - horizontalPadding * 2).clamp(0.0, maxGridWidth) *
                     gridScale;
-                final apps =
-                    _appsByProfile[_selectedProfile] ?? _productivityApps;
-                final rows = (apps.length / columns).ceil();
                 // Left/right edge of the centered app grid, so the floating
                 // overlay (clock and bar) lines up with the grid columns.
                 final contentInset = (width - gridWidth) / 2;
@@ -188,25 +322,6 @@ class _HomeScreenState extends State<HomeScreen>
                 final cardWidth = (gridWidth - gap * (columns - 1)) / columns;
                 final availableHeight =
                     height - topBarClearance - bottomClearance;
-                final fitCardHeight = math.max(
-                  48.0,
-                  (availableHeight - gap * (rows - 1)) / rows,
-                );
-                final cardHeight = cardWidth * 0.8 < fitCardHeight
-                    ? cardWidth * 0.8
-                    : fitCardHeight;
-                final wrapHeight = rows * cardHeight + (rows - 1) * gap;
-                final gridTop =
-                    topBarClearance + (availableHeight - wrapHeight) / 2;
-
-                Offset cardCenter(int index) {
-                  final column = index % columns;
-                  final row = index ~/ columns;
-                  return Offset(
-                    contentInset + column * (cardWidth + gap) + cardWidth / 2,
-                    gridTop + row * (cardHeight + gap) + cardHeight / 2,
-                  );
-                }
 
                 return Stack(
                   key: _stackKey,
@@ -220,36 +335,69 @@ class _HomeScreenState extends State<HomeScreen>
                           right: horizontalPadding,
                         ),
                         child: Center(
-                          child: SingleChildScrollView(
-                            child: SizedBox(
-                              width: gridWidth,
-                              child: Wrap(
-                                spacing: gap,
-                                runSpacing: gap,
-                                children: [
-                                  for (
-                                    var index = 0;
-                                    index < apps.length;
-                                    index++
-                                  )
-                                    _AppEntrance(
-                                      controller: _gridEntryController,
-                                      origin: _entryOrigin,
-                                      center: cardCenter(index),
-                                      cardSize: Size(cardWidth, cardHeight),
-                                      child: _AppCard(
-                                        app: apps[index],
-                                        width: cardWidth,
-                                        height: cardHeight,
-                                        selected: _selectedApp == index,
-                                        onTap: () => setState(
-                                          () => _selectedApp = index,
+                          child: AnimatedBuilder(
+                            animation: _pcService,
+                            builder: (context, _) {
+                              final itemCount = _deckItemCount;
+                              final rows = math.max(
+                                1,
+                                (itemCount / columns).ceil(),
+                              );
+                              final fitCardHeight = math.max(
+                                48.0,
+                                (availableHeight - gap * (rows - 1)) / rows,
+                              );
+                              final cardHeight = math.min(
+                                cardWidth * 0.8,
+                                fitCardHeight,
+                              );
+                              final wrapHeight =
+                                  rows * cardHeight + (rows - 1) * gap;
+                              final gridTop =
+                                  topBarClearance +
+                                  (availableHeight - wrapHeight) / 2;
+
+                              Offset cardCenter(int index) {
+                                final column = index % columns;
+                                final row = index ~/ columns;
+                                return Offset(
+                                  contentInset +
+                                      column * (cardWidth + gap) +
+                                      cardWidth / 2,
+                                  gridTop +
+                                      row * (cardHeight + gap) +
+                                      cardHeight / 2,
+                                );
+                              }
+
+                              return SingleChildScrollView(
+                                child: SizedBox(
+                                  width: gridWidth,
+                                  child: Wrap(
+                                    spacing: gap,
+                                    runSpacing: gap,
+                                    children: [
+                                      for (
+                                        var index = 0;
+                                        index < itemCount;
+                                        index++
+                                      )
+                                        _AppEntrance(
+                                          controller: _gridEntryController,
+                                          origin: _entryOrigin,
+                                          center: cardCenter(index),
+                                          cardSize: Size(cardWidth, cardHeight),
+                                          child: _deckItem(
+                                            index,
+                                            cardWidth,
+                                            cardHeight,
+                                          ),
                                         ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
                           ),
                         ),
                       ),
@@ -285,7 +433,6 @@ class _HomeScreenState extends State<HomeScreen>
                                   onSelected: _selectProfile,
                                   pcService: _pcService,
                                   onPcTap: _openPcPanel,
-                                  onPcStatusTap: _openPcStats,
                                 ),
                               ),
                             ),
@@ -300,18 +447,6 @@ class _HomeScreenState extends State<HomeScreen>
                           service: _pcService,
                           onClose: _closePcPanel,
                           keyboardInset: keyboardInset,
-                        ),
-                      ),
-                    if (_pcStatsOpen)
-                      Positioned.fill(
-                        child: PcStatsPanel(
-                          service: _pcService,
-                          onClose: _closePcStats,
-                          keyboardInset: keyboardInset,
-                          onConnect: () {
-                            _closePcStats();
-                            _openPcPanel();
-                          },
                         ),
                       ),
                   ],
@@ -410,14 +545,12 @@ class _ProfileBar extends StatelessWidget {
     required this.onSelected,
     required this.pcService,
     required this.onPcTap,
-    required this.onPcStatusTap,
   });
 
   final int selectedIndex;
   final _ProfileSelected onSelected;
   final PcService pcService;
   final VoidCallback onPcTap;
-  final VoidCallback onPcStatusTap;
 
   @override
   Widget build(BuildContext context) {
@@ -485,17 +618,6 @@ class _ProfileBar extends StatelessWidget {
                   const _BatteryPill(),
                   const SizedBox(width: 8),
                   _PcConnectButton(state: pcService.state, onTap: onPcTap),
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.centerLeft,
-                    child: pcService.isConnected
-                        ? Padding(
-                            padding: const EdgeInsets.only(left: 6),
-                            child: _PcStatusButton(onTap: onPcStatusTap),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
                 ],
               );
             },
@@ -733,45 +855,6 @@ class _PcConnectButton extends StatelessWidget {
   }
 }
 
-class _PcStatusButton extends StatelessWidget {
-  const _PcStatusButton({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'PC status',
-      child: Semantics(
-        label: 'PC status',
-        button: true,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              width: 32,
-              height: 32,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
-              ),
-              child: const Icon(
-                Icons.monitor_heart_outlined,
-                size: 16,
-                color: Color(0xFFB7BEC8),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _BatteryPill extends StatefulWidget {
   const _BatteryPill();
 
@@ -969,6 +1052,419 @@ class _BatteryGlyphPainter extends CustomPainter {
   }
 }
 
+BoxDecoration _deckCardDecoration({
+  required bool selected,
+  required bool hovered,
+  bool enabled = true,
+}) {
+  final active = selected && enabled;
+  return BoxDecoration(
+    gradient: LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: active
+          ? const [Color(0xFF182944), Color(0xFF10161E)]
+          : hovered
+          ? const [Color(0xFF22262C), Color(0xFF16181C)]
+          : const [Color(0xFF1F2226), Color(0xFF15171A)],
+    ),
+    borderRadius: BorderRadius.circular(24),
+    border: Border.all(
+      color: active
+          ? const Color(0xFF2F8BFF)
+          : hovered
+          ? const Color(0xFF3D424B)
+          : const Color(0xFF2A2D32),
+      width: active ? 1.6 : 1,
+    ),
+    boxShadow: active
+        ? [
+            BoxShadow(
+              color: _accentBlue.withValues(alpha: 0.32),
+              blurRadius: 14,
+              spreadRadius: 0,
+            ),
+            BoxShadow(
+              color: _accentBlue.withValues(alpha: 0.1),
+              blurRadius: 24,
+              spreadRadius: 1,
+            ),
+          ]
+        : hovered
+        ? [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.35),
+              blurRadius: 22,
+              offset: const Offset(0, 9),
+            ),
+          ]
+        : [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.26),
+              blurRadius: 18,
+              offset: const Offset(0, 8),
+            ),
+          ],
+  );
+}
+
+/// A deck tile that fires a PC action (media keys, volume, ...).
+class _DeckActionCard extends StatefulWidget {
+  const _DeckActionCard({
+    required this.width,
+    required this.height,
+    required this.icon,
+    required this.label,
+    required this.enabled,
+    required this.selected,
+    required this.onTap,
+    required this.onRun,
+    required this.onDisabledTap,
+  });
+
+  final double width;
+  final double height;
+  final IconData icon;
+  final String label;
+  final bool enabled;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback onRun;
+  final VoidCallback onDisabledTap;
+
+  @override
+  State<_DeckActionCard> createState() => _DeckActionCardState();
+}
+
+class _DeckActionCardState extends State<_DeckActionCard> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed == value) return;
+    setState(() => _pressed = value);
+  }
+
+  void _handleTap() {
+    if (!widget.enabled) {
+      widget.onDisabledTap();
+      return;
+    }
+    widget.onTap();
+    widget.onRun();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = widget.height < 96;
+    final iconSize = compact
+        ? (widget.height * 0.3).clamp(15.0, 30.0)
+        : (widget.height * 0.32).clamp(20.0, 62.0);
+    final labelSize = (math.min(widget.width, widget.height) * 0.11).clamp(
+      9.0,
+      16.0,
+    );
+    final enabled = widget.enabled;
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      selected: widget.selected,
+      label: widget.label,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) {
+          setState(() {
+            _hovered = false;
+            _pressed = false;
+          });
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => _setPressed(true),
+          onTapUp: (_) => _setPressed(false),
+          onTapCancel: () => _setPressed(false),
+          onTap: _handleTap,
+          child: AnimatedScale(
+            scale: _pressed ? 0.95 : (_hovered ? 1.03 : 1.0),
+            duration: Duration(milliseconds: _pressed ? 90 : 200),
+            curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 180),
+              opacity: enabled ? 1 : 0.5,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                width: widget.width,
+                height: widget.height,
+                decoration: _deckCardDecoration(
+                  selected: widget.selected,
+                  hovered: _hovered,
+                  enabled: enabled,
+                ),
+                child: compact
+                    ? Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: widget.width * 0.08,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              widget.icon,
+                              size: iconSize,
+                              color: const Color(0xFFEAF2FF),
+                            ),
+                            SizedBox(width: widget.width * 0.05),
+                            Flexible(
+                              child: Text(
+                                widget.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: const Color(0xFFF5F5F6),
+                                  fontSize: labelSize,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: widget.width * 0.08,
+                          vertical: widget.height * 0.1,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              widget.icon,
+                              size: iconSize,
+                              color: const Color(0xFFEAF2FF),
+                            ),
+                            SizedBox(height: widget.height * 0.06),
+                            Text(
+                              widget.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: const Color(0xFFF5F5F6),
+                                fontSize: labelSize,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            SizedBox(height: widget.height * 0.03),
+                            Text(
+                              enabled ? 'Tap to send' : 'Connect to use',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: const Color(0xFF7E8792),
+                                fontSize: (labelSize * 0.78).clamp(8.0, 12.0),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A deck tile that shows a live PC metric.
+class _DeckStatCard extends StatefulWidget {
+  const _DeckStatCard({
+    required this.width,
+    required this.height,
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.detail,
+    required this.onTap,
+    this.progress,
+  });
+
+  final double width;
+  final double height;
+  final IconData icon;
+  final String label;
+  final String value;
+  final String detail;
+  final double? progress;
+  final VoidCallback onTap;
+
+  @override
+  State<_DeckStatCard> createState() => _DeckStatCardState();
+}
+
+class _DeckStatCardState extends State<_DeckStatCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = widget.height < 96;
+    final labelSize = (widget.height * 0.075).clamp(8.0, 11.5);
+    final valueSize = (widget.height * 0.17).clamp(13.0, 28.0);
+    final detailSize = (widget.height * 0.065).clamp(8.0, 11.0);
+    final iconSize = (widget.height * 0.16).clamp(13.0, 24.0);
+
+    return Semantics(
+      button: true,
+      label: '${widget.label} ${widget.value}',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            width: widget.width,
+            height: widget.height,
+            decoration: _deckCardDecoration(selected: false, hovered: _hovered),
+            child: compact
+                ? Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: widget.width * 0.08,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          widget.icon,
+                          size: iconSize,
+                          color: const Color(0xFF9EC5FF),
+                        ),
+                        SizedBox(width: widget.width * 0.05),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.label.toUpperCase(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: const Color(0xFF9AA1AC),
+                                  fontSize: labelSize,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                              Text(
+                                widget.value,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: const Color(0xFFF5F5F6),
+                                  fontSize: valueSize,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.15,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: widget.width * 0.08,
+                      vertical: widget.height * 0.1,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              widget.icon,
+                              size: iconSize,
+                              color: const Color(0xFF9EC5FF),
+                            ),
+                            SizedBox(width: widget.width * 0.04),
+                            Expanded(
+                              child: Text(
+                                widget.label.toUpperCase(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: const Color(0xFF9AA1AC),
+                                  fontSize: labelSize,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const Spacer(),
+                        Text(
+                          widget.value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: const Color(0xFFF5F5F6),
+                            fontSize: valueSize,
+                            fontWeight: FontWeight.w600,
+                            height: 1.1,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          widget.detail,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: const Color(0xFF7E8792),
+                            fontSize: detailSize,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        if (widget.progress != null) ...[
+                          SizedBox(height: widget.height * 0.06),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(3),
+                            child: LinearProgressIndicator(
+                              value: widget.progress!.clamp(0.0, 1.0),
+                              minHeight: 4,
+                              backgroundColor: Colors.white.withValues(
+                                alpha: 0.08,
+                              ),
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                _progressColor(widget.progress!),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Color _progressColor(double value) {
+  if (value >= 0.9) return const Color(0xFFFF5C5C);
+  if (value >= 0.7) return const Color(0xFFFFC24B);
+  return _accentBlue;
+}
+
 class _AppEntrance extends StatefulWidget {
   const _AppEntrance({
     required this.controller,
@@ -1115,53 +1611,9 @@ class _AppCardState extends State<_AppCard> {
             curve: Curves.easeOut,
             width: widget.width,
             height: widget.height,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: selected
-                    ? const [Color(0xFF182944), Color(0xFF10161E)]
-                    : _hovered
-                    ? const [Color(0xFF22262C), Color(0xFF16181C)]
-                    : const [Color(0xFF1F2226), Color(0xFF15171A)],
-              ),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: selected
-                    ? const Color(0xFF2F8BFF)
-                    : _hovered
-                    ? const Color(0xFF3D424B)
-                    : const Color(0xFF2A2D32),
-                width: selected ? 1.6 : 1,
-              ),
-              boxShadow: selected
-                  ? [
-                      BoxShadow(
-                        color: _accentBlue.withValues(alpha: 0.32),
-                        blurRadius: 14,
-                        spreadRadius: 0,
-                      ),
-                      BoxShadow(
-                        color: _accentBlue.withValues(alpha: 0.1),
-                        blurRadius: 24,
-                        spreadRadius: 1,
-                      ),
-                    ]
-                  : _hovered
-                  ? [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.35),
-                        blurRadius: 22,
-                        offset: const Offset(0, 9),
-                      ),
-                    ]
-                  : [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.26),
-                        blurRadius: 18,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
+            decoration: _deckCardDecoration(
+              selected: selected,
+              hovered: _hovered,
             ),
             child: Stack(
               children: [
@@ -1229,107 +1681,36 @@ class _AppIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (app.asset != null) {
-      final asset = app.asset!;
+    final asset = app.asset;
 
-      if (asset.toLowerCase().endsWith('.svg')) {
-        return SizedBox.square(
-          dimension: size,
-          child: SvgPicture.asset(
-            asset,
-            width: size,
-            height: size,
-            fit: BoxFit.contain,
-          ),
-        );
-      }
-
+    if (asset.toLowerCase().endsWith('.svg')) {
       return SizedBox.square(
         dimension: size,
-        child: Image.asset(
+        child: SvgPicture.asset(
           asset,
           width: size,
           height: size,
           fit: BoxFit.contain,
-          filterQuality: FilterQuality.high,
         ),
       );
     }
 
-    return switch (app.customIcon!) {
-      _CustomAppIcon.terminal => Center(
-        child: _TerminalIcon(size: size * 0.82),
+    return SizedBox.square(
+      dimension: size,
+      child: Image.asset(
+        asset,
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
       ),
-    };
+    );
   }
 }
 
 class _DeckApp {
-  const _DeckApp({required this.name, this.asset, this.customIcon});
+  const _DeckApp({required this.name, required this.asset});
 
   final String name;
-  final String? asset;
-  final _CustomAppIcon? customIcon;
-}
-
-enum _CustomAppIcon { terminal }
-
-class _TerminalIcon extends StatelessWidget {
-  const _TerminalIcon({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size * 0.94,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF45494F), Color(0xFF24272B)],
-        ),
-        borderRadius: BorderRadius.circular(size * 0.15),
-        border: Border.all(
-          color: const Color(0xFF5C6168).withValues(alpha: 0.72),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.38),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: CustomPaint(painter: _TerminalGlyphPainter()),
-    );
-  }
-}
-
-class _TerminalGlyphPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = const Color(0xFFF0F2F4)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = size.width * 0.055
-      ..strokeCap = StrokeCap.square
-      ..strokeJoin = StrokeJoin.miter;
-
-    final glyph = Path()
-      ..moveTo(size.width * 0.26, size.height * 0.36)
-      ..lineTo(size.width * 0.42, size.height * 0.5)
-      ..lineTo(size.width * 0.26, size.height * 0.64);
-    canvas.drawPath(glyph, paint);
-
-    canvas.drawLine(
-      Offset(size.width * 0.53, size.height * 0.64),
-      Offset(size.width * 0.74, size.height * 0.64),
-      paint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  final String asset;
 }
