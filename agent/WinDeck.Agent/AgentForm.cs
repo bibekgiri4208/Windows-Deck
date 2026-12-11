@@ -286,6 +286,12 @@ internal sealed partial class AgentForm : Form
         button.FlatAppearance.MouseOverBackColor = hover;
         button.FlatAppearance.MouseDownBackColor = pressed;
         button.Cursor = Cursors.Hand;
+        button.MouseEnter += (_, _) => button.Invalidate();
+        button.MouseLeave += (_, _) => button.Invalidate();
+        button.MouseDown += (_, _) => button.Invalidate();
+        button.MouseUp += (_, _) => button.Invalidate();
+        button.GotFocus += (_, _) => button.Invalidate();
+        button.LostFocus += (_, _) => button.Invalidate();
     }
 
     private static Label Caption(string text, Rectangle bounds, Font? font = null, Color? color = null)

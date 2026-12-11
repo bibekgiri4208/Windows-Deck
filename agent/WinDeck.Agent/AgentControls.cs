@@ -4,13 +4,27 @@ namespace WinDeck.Agent;
 
 internal sealed class DeckActionButton : Button
 {
-    protected override void OnPaintBackground(PaintEventArgs e) => DeckPaint.ButtonBackground(e.Graphics, this);
+    public DeckActionButton()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
     protected override void OnPaint(PaintEventArgs e) => DeckPaint.Button(e.Graphics, this);
 }
 
 internal sealed class DeckChoiceButton : RadioButton
 {
-    protected override void OnPaintBackground(PaintEventArgs e) => DeckPaint.ButtonBackground(e.Graphics, this);
+    public DeckChoiceButton()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
     protected override void OnPaint(PaintEventArgs e) => DeckPaint.Button(e.Graphics, this);
 }
 
@@ -27,9 +41,8 @@ internal sealed class DeckSurface : Panel
     {
         base.OnPaintBackground(e);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        DeckPaint.Fill(e.Graphics, ClientRectangle, AgentTheme.Divider, LogicalToDeviceUnits(15));
-        DeckPaint.Fill(e.Graphics, Rectangle.Inflate(ClientRectangle, -1, -1),
-            AgentTheme.SurfaceRaised, LogicalToDeviceUnits(14));
+        using var fill = new SolidBrush(AgentTheme.SurfaceRaised);
+        DeckPaint.PaintShape(e.Graphics, ClientRectangle, fill, LogicalToDeviceUnits(14), AgentTheme.Divider);
     }
 }
 
@@ -45,15 +58,31 @@ internal static class DeckPaint
     public static void Fill(Graphics graphics, Rectangle bounds, Brush brush, int radius)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0) return;
-        using var path = new GraphicsPath();
-        var pixels = Math.Max(1, Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2));
-        path.AddRoundedRectangle(bounds, new Size(pixels, pixels));
+        using var path = Rounded(bounds, radius);
         graphics.FillPath(brush, path);
+    }
+
+    private static GraphicsPath Rounded(RectangleF bounds, float radius)
+    {
+        var path = new GraphicsPath();
+        var corner = Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2);
+        path.AddRoundedRectangle(bounds, new SizeF(corner, corner));
+        return path;
+    }
+
+    public static void PaintShape(Graphics graphics, Rectangle bounds, Brush fill, int radius, Color border)
+    {
+        if (bounds.Width < 2 || bounds.Height < 2) return;
+        var inside = RectangleF.Inflate(bounds, -0.5f, -0.5f);
+        using var path = Rounded(inside, radius);
+        using var pen = new Pen(border);
+        graphics.FillPath(fill, path);
+        graphics.DrawPath(pen, path);
     }
 
     public static void Button(Graphics graphics, ButtonBase button)
     {
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        ButtonBackground(graphics, button);
         var hover = button.Enabled && button.ClientRectangle.Contains(button.PointToClient(Control.MousePosition));
         var selected = button is RadioButton { Checked: true };
         var color = selected ? button.FlatAppearance.CheckedBackColor : button.BackColor;
@@ -66,12 +95,15 @@ internal static class DeckPaint
 
         var bounds = button.ClientRectangle;
         var radius = button.LogicalToDeviceUnits(8);
+        using var fill = new SolidBrush(color);
         if (button.Focused && button.Enabled)
         {
-            Fill(graphics, bounds, AgentTheme.AccentSoft, radius);
-            bounds.Inflate(-1, -1);
+            PaintShape(graphics, bounds, fill, radius, AgentTheme.AccentSoft);
         }
-        Fill(graphics, bounds, color, radius);
+        else
+        {
+            Fill(graphics, bounds, fill, radius);
+        }
         var textBounds = Rectangle.FromLTRB(
             bounds.Left + button.Padding.Left + 3,
             bounds.Top,
@@ -81,27 +113,30 @@ internal static class DeckPaint
             ? TextFormatFlags.Left
             : TextFormatFlags.HorizontalCenter;
         var flags = alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+        flags |= TextFormatFlags.PreserveGraphicsClipping;
         if (!button.UseMnemonic) flags |= TextFormatFlags.NoPrefix;
         TextRenderer.DrawText(graphics, button.Text, button.Font, textBounds,
             button.Enabled ? button.ForeColor : AgentTheme.TextMuted, flags);
     }
 
-    public static void ButtonBackground(Graphics graphics, ButtonBase button)
+    private static void ButtonBackground(Graphics graphics, ButtonBase button)
     {
+        var color = AgentTheme.Surface;
         for (var parent = button.Parent; parent is not null; parent = parent.Parent)
         {
             if (parent is DeckSurface)
             {
-                graphics.Clear(AgentTheme.SurfaceRaised);
-                return;
+                color = AgentTheme.SurfaceRaised;
+                break;
             }
             if (parent.BackColor.A == 255)
             {
-                graphics.Clear(parent.BackColor);
-                return;
+                color = parent.BackColor;
+                break;
             }
         }
-        graphics.Clear(AgentTheme.Surface);
+        using var background = new SolidBrush(color);
+        graphics.FillRectangle(background, button.ClientRectangle);
     }
 }
 
@@ -203,8 +238,8 @@ internal sealed class GridPreview : Control
         var shadow = phone;
         shadow.Offset(0, Scale(phone, 7));
         DeckPaint.Fill(graphics, shadow, Color.FromArgb(44, Color.Black), Scale(phone, 23));
-        Gradient(graphics, phone, Color.FromArgb(75, 90, 115), Color.FromArgb(30, 37, 50), Scale(phone, 23));
-        DeckPaint.Fill(graphics, Rectangle.Inflate(phone, -1, -1), Color.FromArgb(10, 13, 18), Scale(phone, 22));
+        using var frame = new SolidBrush(Color.FromArgb(10, 13, 18));
+        DeckPaint.PaintShape(graphics, phone, frame, Scale(phone, 23), Color.FromArgb(59, 71, 91));
         DeckPaint.Fill(graphics, screen, PhoneBackground, Scale(phone, 17));
         DrawToolbar(graphics, phone, screen);
 
@@ -226,18 +261,18 @@ internal sealed class GridPreview : Control
             var selected = index == _selection || index == _dropSlot;
             var radius = Scale(phone, 12);
             var border = selected ? SelectedBorder : index == _hoverSlot ? AgentTheme.SurfaceHover : TileBorder;
-            DeckPaint.Fill(graphics, bounds, border, radius);
             var face = Rectangle.Inflate(bounds, -1, -1);
             if (shortcut is null)
             {
-                DeckPaint.Fill(graphics, face, selected ? AgentTheme.AccentSurface : Color.FromArgb(16, 18, 21),
-                    radius - 1);
+                using var empty = new SolidBrush(selected ? AgentTheme.AccentSurface : Color.FromArgb(16, 18, 21));
+                DeckPaint.PaintShape(graphics, bounds, empty, radius, border);
                 DrawText(graphics, "+", iconFont, face, selected ? AgentTheme.AccentSoft : Color.FromArgb(95, 105, 119));
                 continue;
             }
 
-            Gradient(graphics, face, selected ? Color.FromArgb(24, 41, 68) : TileTop,
-                selected ? Color.FromArgb(16, 22, 30) : TileBottom, radius - 1);
+            using var fill = new LinearGradientBrush(bounds, selected ? Color.FromArgb(24, 41, 68) : TileTop,
+                selected ? Color.FromArgb(16, 22, 30) : TileBottom, 75f);
+            DeckPaint.PaintShape(graphics, bounds, fill, radius, border);
             var labelHeight = Scale(phone, 13);
             var dotSize = Scale(phone, 4);
             var label = new Rectangle(face.Left + 3, face.Bottom - labelHeight - Scale(phone, 8),

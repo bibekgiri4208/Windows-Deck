@@ -137,7 +137,7 @@ internal sealed partial class AgentForm
         source.Controls.Add(_startSource, 0, 0);
         source.Controls.Add(chrome, 1, 0);
         _startSource.Checked = true;
-        _startSource.CheckedChanged += (_, _) => FilterLibrary();
+        _startSource.CheckedChanged += (_, _) => FilterLibrary(preservePosition: false);
 
         var searchFrame = new DeckSurface
         {
@@ -149,7 +149,7 @@ internal sealed partial class AgentForm
         searchLabel.Click += (_, _) => _search.Focus();
         _search.Bounds = new Rectangle(61, 9, width - 97, 22);
         _search.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-        _search.TextChanged += (_, _) => FilterLibrary();
+        _search.TextChanged += (_, _) => FilterLibrary(preservePosition: false);
         searchFrame.Controls.AddRange([searchLabel, _search]);
         _available.Bounds = new Rectangle(13, 135, width - 26, 168);
         _available.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -383,26 +383,54 @@ internal sealed partial class AgentForm
         }
     }
 
-    private void FilterLibrary()
+    private void FilterLibrary(bool preservePosition = true)
     {
         var source = _startSource.Checked ? _installedApps ?? [] : ShortcutCatalog.ChromePresets;
-        var selected = _available.SelectedItem as DeckShortcut;
         var query = _search.Text.Trim();
         var added = _draft.Select(item => item.Id).ToHashSet();
         var available = source.Where(item => !added.Contains(item.Id) &&
             item.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+        var oldItems = _available.Items.Cast<DeckShortcut>().ToArray();
+        if (oldItems.SequenceEqual(available)) return;
+
+        var oldTop = _available.TopIndex;
+        var oldSelection = _available.SelectedIndex;
+        var top = preservePosition && oldItems.Length > 0
+            ? FindLibraryPosition(oldItems, available, oldTop)
+            : 0;
+        var selection = preservePosition && oldSelection >= 0
+            ? FindLibraryPosition(oldItems, available, oldSelection)
+            : -1;
         _available.BeginUpdate();
         try
         {
             _available.Items.Clear();
             _available.Items.AddRange(available.Cast<object>().ToArray());
-            if (selected is not null) _available.SelectedItem = selected;
+            _available.SelectedIndex = selection;
+            // Setting selection can scroll the native ListBox; restore the viewport last.
+            if (available.Length > 0) _available.TopIndex = top;
         }
         finally
         {
             _available.EndUpdate();
         }
         UpdateEditorButtons();
+    }
+
+    private static int FindLibraryPosition(DeckShortcut[] previous, DeckShortcut[] current, int index)
+    {
+        // Keep the same row, or its nearest surviving neighbor if it was added.
+        for (var next = Math.Max(0, index); next < previous.Length; next++)
+        {
+            var match = Array.FindIndex(current, item => item.Id == previous[next].Id);
+            if (match >= 0) return match;
+        }
+        for (var earlier = Math.Min(index - 1, previous.Length - 1); earlier >= 0; earlier--)
+        {
+            var match = Array.FindIndex(current, item => item.Id == previous[earlier].Id);
+            if (match >= 0) return match;
+        }
+        return current.Length == 0 ? -1 : 0;
     }
 
     private void DragShortcut(MouseEventArgs e)
