@@ -4,28 +4,80 @@ namespace WinDeck.Agent;
 
 internal sealed class DeckActionButton : Button
 {
+    private readonly DeckButtonInput _input;
+
     public DeckActionButton()
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
         DoubleBuffered = true;
         ResizeRedraw = true;
+        _input = new DeckButtonInput(this);
     }
 
     protected override void OnPaintBackground(PaintEventArgs e) { }
-    protected override void OnPaint(PaintEventArgs e) => DeckPaint.Button(e.Graphics, this);
+    protected override void OnPaint(PaintEventArgs e) => DeckPaint.Button(e.Graphics, this, _input, ShowFocusCues);
 }
 
 internal sealed class DeckChoiceButton : RadioButton
 {
+    private readonly DeckButtonInput _input;
+
     public DeckChoiceButton()
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
         DoubleBuffered = true;
         ResizeRedraw = true;
+        _input = new DeckButtonInput(this);
     }
 
     protected override void OnPaintBackground(PaintEventArgs e) { }
-    protected override void OnPaint(PaintEventArgs e) => DeckPaint.Button(e.Graphics, this);
+    protected override void OnPaint(PaintEventArgs e) => DeckPaint.Button(e.Graphics, this, _input, ShowFocusCues);
+}
+
+internal sealed class DeckButtonInput
+{
+    public bool Hovered { get; private set; }
+    public bool Pressed { get; private set; }
+    public bool FocusedByMouse { get; private set; }
+
+    public DeckButtonInput(ButtonBase button)
+    {
+        button.MouseEnter += (_, _) =>
+        {
+            Hovered = true;
+            button.Invalidate();
+        };
+        button.MouseLeave += (_, _) =>
+        {
+            Hovered = false;
+            button.Invalidate();
+        };
+        button.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return;
+            Pressed = true;
+            FocusedByMouse = true;
+            button.Invalidate();
+        };
+        button.MouseUp += (_, _) => ClearPress();
+        button.MouseCaptureChanged += (_, _) => ClearPress();
+        button.GotFocus += (_, _) => button.Invalidate();
+        button.ChangeUICues += (_, _) => button.Invalidate();
+        button.LostFocus += (_, _) => ResetFocus();
+        button.KeyDown += (_, _) => ResetFocus();
+
+        void ClearPress()
+        {
+            Pressed = false;
+            button.Invalidate();
+        }
+
+        void ResetFocus()
+        {
+            FocusedByMouse = false;
+            button.Invalidate();
+        }
+    }
 }
 
 internal sealed class DeckSurface : Panel
@@ -80,29 +132,27 @@ internal static class DeckPaint
         graphics.DrawPath(pen, path);
     }
 
-    public static void Button(Graphics graphics, ButtonBase button)
+    public static void Button(Graphics graphics, ButtonBase button, DeckButtonInput input, bool showFocusCues)
     {
         ButtonBackground(graphics, button);
-        var hover = button.Enabled && button.ClientRectangle.Contains(button.PointToClient(Control.MousePosition));
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var selected = button is RadioButton { Checked: true };
         var color = selected ? button.FlatAppearance.CheckedBackColor : button.BackColor;
-        if (hover)
+        if (button.Enabled && input.Hovered)
         {
-            color = (Control.MouseButtons & MouseButtons.Left) != 0
+            color = input.Pressed
                 ? button.FlatAppearance.MouseDownBackColor
-                : button.FlatAppearance.MouseOverBackColor;
+                : selected ? color : button.FlatAppearance.MouseOverBackColor;
         }
 
         var bounds = button.ClientRectangle;
         var radius = button.LogicalToDeviceUnits(8);
         using var fill = new SolidBrush(color);
-        if (button.Focused && button.Enabled)
+        Fill(graphics, bounds, fill, radius);
+        if (button.Enabled && button.Focused && showFocusCues && !input.FocusedByMouse)
         {
-            PaintShape(graphics, bounds, fill, radius, AgentTheme.AccentSoft);
-        }
-        else
-        {
-            Fill(graphics, bounds, fill, radius);
+            var inset = button.LogicalToDeviceUnits(2);
+            PaintShape(graphics, Rectangle.Inflate(bounds, -inset, -inset), fill, radius - inset, AgentTheme.AccentSoft);
         }
         var textBounds = Rectangle.FromLTRB(
             bounds.Left + button.Padding.Left + 3,

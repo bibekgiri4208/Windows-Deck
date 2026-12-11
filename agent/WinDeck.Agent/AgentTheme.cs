@@ -36,6 +36,8 @@ internal static class AgentTheme
         "gmail" => ("✉", Color.LightCoral),
         "gemini" => ("✦", AccentSoft),
         "chrome" => ("●", Green),
+        "facebook" => ("f", AccentSoft),
+        "website" => ("↗", AccentSoft),
         "explorer" => ("▰", Amber),
         _ => (StringInfo.GetNextTextElement(shortcut.Name).ToUpperInvariant(), AccentSoft),
     };

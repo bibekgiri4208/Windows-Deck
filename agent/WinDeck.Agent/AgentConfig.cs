@@ -66,7 +66,38 @@ internal sealed class AgentConfig
     [JsonInclude]
     public string? ActiveProfileId { get; private set; }
 
+    [JsonInclude]
+    public DeckShortcut[]? ChromeLinks { get; private set; }
+
     public bool IsPaired => !string.IsNullOrWhiteSpace(AuthToken);
+
+    public IReadOnlyList<DeckShortcut> GetChromeLinks()
+    {
+        lock (_gate)
+        {
+            return ChromeLinks ?? [];
+        }
+    }
+
+    public DeckShortcut AddChromeLink(string name, string url)
+    {
+        var shortcut = ShortcutCatalog.CreateChromeLink(name, url);
+        lock (_gate)
+        {
+            var previous = ChromeLinks;
+            ChromeLinks = [.. previous ?? [], shortcut];
+            try
+            {
+                SaveLocked();
+            }
+            catch
+            {
+                ChromeLinks = previous;
+                throw;
+            }
+            return shortcut;
+        }
+    }
 
     public DeckState GetDeck()
     {

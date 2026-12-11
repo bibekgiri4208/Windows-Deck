@@ -8,7 +8,7 @@ namespace WinDeck.Agent;
 
 internal sealed record DeckShortcut(string Id, string Name, string Kind, string Target, string Icon)
 {
-    public override string ToString() => Kind == "chrome" ? $"{Name}  ·  Chrome" : Name;
+    public override string ToString() => Kind is "chrome" or "chrome-link" ? $"{Name}  ·  Chrome" : Name;
 }
 
 internal sealed record ShortcutTile(string Id, string Name, string Icon);
@@ -23,7 +23,41 @@ internal static class ShortcutCatalog
         Create("Gemini", "chrome", "https://gemini.google.com/", "gemini"),
         Create("GitHub", "chrome", "https://github.com/", "github"),
         Create("Claude", "chrome", "https://claude.ai/", "claude"),
+        Create("Facebook", "chrome", "https://www.facebook.com/", "facebook"),
     ];
+
+    public static DeckShortcut CreateChromeLink(string name, string url)
+    {
+        name = name.Trim();
+        if (name.Length is < 1 or > 64)
+        {
+            throw new ArgumentException("Enter a shortcut name from 1 to 64 characters.");
+        }
+
+        var address = WebsiteAddress(url.Trim());
+        var preset = ChromePresets.FirstOrDefault(item =>
+            IsWebsiteHost(address, new Uri(item.Target).IdnHost));
+        return new DeckShortcut(Guid.NewGuid().ToString("N"), name, "chrome-link", address.AbsoluteUri, preset?.Icon ?? "website");
+    }
+
+    private static bool IsWebsiteHost(Uri address, string host)
+    {
+        var domain = host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? host[4..] : host;
+        return address.IdnHost.Equals(domain, StringComparison.OrdinalIgnoreCase)
+            || address.IdnHost.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Uri WebsiteAddress(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var address) ||
+            address.Scheme is not ("http" or "https") ||
+            string.IsNullOrEmpty(address.Host) ||
+            !string.IsNullOrEmpty(address.UserInfo))
+        {
+            throw new ArgumentException("Enter a full website address starting with https:// or http://.");
+        }
+        return address;
+    }
 
     public static async Task<IReadOnlyList<DeckShortcut>> FindInstalledAppsAsync()
     {
@@ -112,9 +146,10 @@ internal static class ShortcutCatalog
             case "chrome":
                 var preset = ChromePresets.FirstOrDefault(candidate => candidate.Id == shortcut.Id)
                     ?? throw new InvalidOperationException("This Chrome shortcut is no longer available.");
-                start.FileName = FindChrome() ?? throw new InvalidOperationException("Google Chrome is not installed on the PC.");
-                start.UseShellExecute = false;
-                start.ArgumentList.Add(preset.Target);
+                start = ChromeStartInfo(preset.Target);
+                break;
+            case "chrome-link":
+                start = ChromeStartInfo(shortcut.Target);
                 break;
             case "windows":
                 start.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
@@ -133,6 +168,15 @@ internal static class ShortcutCatalog
         }
 
         using var process = Process.Start(start);
+    }
+
+    private static ProcessStartInfo ChromeStartInfo(string url)
+    {
+        var address = WebsiteAddress(url);
+        var chrome = FindChrome() ?? throw new InvalidOperationException("Google Chrome is not installed on the PC.");
+        var start = new ProcessStartInfo(chrome) { UseShellExecute = false };
+        start.ArgumentList.Add(address.AbsoluteUri);
+        return start;
     }
 
     private static string? FindChrome()

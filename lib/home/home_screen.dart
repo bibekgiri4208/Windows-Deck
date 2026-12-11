@@ -2861,6 +2861,8 @@ class _AppIcon extends StatelessWidget {
       final (icon, color) = switch (app.icon) {
         'youtube' => (Icons.smart_display_rounded, const Color(0xFFFF514F)),
         'gmail' => (Icons.mail_outline_rounded, const Color(0xFF92B7FC)),
+        'facebook' => (Icons.facebook, const Color(0xFF77AAFF)),
+        'website' => (Icons.language_rounded, const Color(0xFF92B7FC)),
         _ => (Icons.desktop_windows_rounded, const Color(0xFF92B7FC)),
       };
       return Icon(icon, size: size, color: color);

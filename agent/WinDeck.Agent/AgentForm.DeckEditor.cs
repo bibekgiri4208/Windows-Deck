@@ -24,6 +24,7 @@ internal sealed partial class AgentForm
         BorderStyle = BorderStyle.None,
     };
     private readonly Button _refreshApps = ActionButton("Refresh");
+    private readonly Button _addChromeLink = ActionButton("Add link");
     private readonly Button _add = ActionButton("Add to grid");
     private readonly Button _remove = ActionButton("Remove");
     private readonly Button _earlier = ActionButton("Earlier");
@@ -137,7 +138,12 @@ internal sealed partial class AgentForm
         source.Controls.Add(_startSource, 0, 0);
         source.Controls.Add(chrome, 1, 0);
         _startSource.Checked = true;
-        _startSource.CheckedChanged += (_, _) => FilterLibrary(preservePosition: false);
+        _startSource.CheckedChanged += (_, _) =>
+        {
+            _refreshApps.Visible = _startSource.Checked;
+            _addChromeLink.Visible = !_startSource.Checked;
+            FilterLibrary(preservePosition: false);
+        };
 
         var searchFrame = new DeckSurface
         {
@@ -166,10 +172,15 @@ internal sealed partial class AgentForm
         _refreshApps.Bounds = new Rectangle(width - 77, 315, 64, 34);
         _refreshApps.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _refreshApps.Click += async (_, _) => await RefreshInstalledApps();
+        _addChromeLink.Bounds = _refreshApps.Bounds;
+        _addChromeLink.Anchor = _refreshApps.Anchor;
+        _addChromeLink.AccessibleName = "Add Chrome link";
+        _addChromeLink.Click += (_, _) => AddChromeLink();
+        _addChromeLink.Visible = false;
         library.Controls.AddRange(
         [
             Caption("Shortcut library", new Rectangle(14, 11, width - 28, 28), AgentTheme.Title, AgentTheme.TextPrimary),
-            source, searchFrame, _available, _add, _refreshApps,
+            source, searchFrame, _available, _add, _refreshApps, _addChromeLink,
         ]);
         return library;
     }
@@ -385,7 +396,9 @@ internal sealed partial class AgentForm
 
     private void FilterLibrary(bool preservePosition = true)
     {
-        var source = _startSource.Checked ? _installedApps ?? [] : ShortcutCatalog.ChromePresets;
+        var source = _startSource.Checked
+            ? _installedApps ?? []
+            : ShortcutCatalog.ChromePresets.Concat(_config.GetChromeLinks());
         var query = _search.Text.Trim();
         var added = _draft.Select(item => item.Id).ToHashSet();
         var available = source.Where(item => !added.Contains(item.Id) &&
