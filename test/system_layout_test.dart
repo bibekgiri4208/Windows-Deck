@@ -84,4 +84,32 @@ void main() {
       }
     }
   }
+
+  testWidgets('system memory card shows available and total memory', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 420);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final service = PcService();
+    addTearDown(service.dispose);
+    service.debugApplyTelemetry(_telemetryWithDrives(1));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(brightness: Brightness.dark),
+        home: HomeScreen(pcService: service),
+      ),
+    );
+    await tester.tap(find.byTooltip('System'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('12.0 GB'), findsOneWidget);
+    expect(find.textContaining('62% of 32.0 GB used'), findsOneWidget);
+    expect(find.text('2d 3h'), findsOneWidget);
+    expect(find.textContaining('Since Dec 29, 8:37 PM'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

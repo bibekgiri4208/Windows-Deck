@@ -1,12 +1,12 @@
 {
-    "name": "win_deck",
-    "short_name": "win_deck",
+    "name": "Win Deck",
+    "short_name": "Win Deck",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#0B0E15",
+    "theme_color": "#0B0E15",
+    "description": "A Stream Deck style controller for your Windows PC.",
+    "orientation": "landscape-primary",
     "prefer_related_applications": false,
     "icons": [
         {

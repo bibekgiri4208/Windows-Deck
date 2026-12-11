@@ -188,8 +188,6 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   Widget build(BuildContext context) {
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-
     return PopScope(
       canPop: !_pcPanelOpen,
       onPopInvokedWithResult: (didPop, _) {
@@ -239,92 +237,97 @@ class _HomeScreenState extends State<HomeScreen>
                   key: _stackKey,
                   children: [
                     Positioned.fill(
-                      child: Padding(
-                        padding: EdgeInsets.only(
-                          top: topBarClearance,
-                          bottom: bottomClearance,
-                          left: horizontalPadding,
-                          right: horizontalPadding,
-                        ),
-                        child: Center(
-                          child: AnimatedBuilder(
-                            animation: _pcService,
-                            builder: (context, _) {
-                              if (_selectedProfile == _systemProfile) {
-                                return SizedBox(
-                                  width: gridWidth,
-                                  height: availableHeight,
-                                  child: _SystemView(
-                                    service: _pcService,
-                                    onConnect: _openPcPanel,
-                                    entranceController: _gridEntryController,
-                                    entryOrigin: _entryOrigin,
-                                    contentInset: contentInset,
-                                    topBarClearance: topBarClearance,
-                                  ),
+                      child: RepaintBoundary(
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            top: topBarClearance,
+                            bottom: bottomClearance,
+                            left: horizontalPadding,
+                            right: horizontalPadding,
+                          ),
+                          child: Center(
+                            child: AnimatedBuilder(
+                              animation: _pcService,
+                              builder: (context, _) {
+                                if (_selectedProfile == _systemProfile) {
+                                  return SizedBox(
+                                    width: gridWidth,
+                                    height: availableHeight,
+                                    child: _SystemView(
+                                      service: _pcService,
+                                      onConnect: _openPcPanel,
+                                      entranceController: _gridEntryController,
+                                      entryOrigin: _entryOrigin,
+                                      contentInset: contentInset,
+                                      topBarClearance: topBarClearance,
+                                    ),
+                                  );
+                                }
+
+                                final itemCount = _deckItemCount;
+                                final rows = math.max(
+                                  1,
+                                  (itemCount / columns).ceil(),
                                 );
-                              }
-
-                              final itemCount = _deckItemCount;
-                              final rows = math.max(
-                                1,
-                                (itemCount / columns).ceil(),
-                              );
-                              final fitCardHeight = math.max(
-                                48.0,
-                                (availableHeight - gap * (rows - 1)) / rows,
-                              );
-                              final cardHeight = math.min(
-                                cardWidth * 0.8,
-                                fitCardHeight,
-                              );
-                              final wrapHeight =
-                                  rows * cardHeight + (rows - 1) * gap;
-                              final gridTop =
-                                  topBarClearance +
-                                  (availableHeight - wrapHeight) / 2;
-
-                              Offset cardCenter(int index) {
-                                final column = index % columns;
-                                final row = index ~/ columns;
-                                return Offset(
-                                  contentInset +
-                                      column * (cardWidth + gap) +
-                                      cardWidth / 2,
-                                  gridTop +
-                                      row * (cardHeight + gap) +
-                                      cardHeight / 2,
+                                final fitCardHeight = math.max(
+                                  48.0,
+                                  (availableHeight - gap * (rows - 1)) / rows,
                                 );
-                              }
+                                final cardHeight = math.min(
+                                  cardWidth * 0.8,
+                                  fitCardHeight,
+                                );
+                                final wrapHeight =
+                                    rows * cardHeight + (rows - 1) * gap;
+                                final gridTop =
+                                    topBarClearance +
+                                    (availableHeight - wrapHeight) / 2;
 
-                              return SingleChildScrollView(
-                                child: SizedBox(
-                                  width: gridWidth,
-                                  child: Wrap(
-                                    spacing: gap,
-                                    runSpacing: gap,
-                                    children: [
-                                      for (
-                                        var index = 0;
-                                        index < itemCount;
-                                        index++
-                                      )
-                                        _AppEntrance(
-                                          controller: _gridEntryController,
-                                          origin: _entryOrigin,
-                                          center: cardCenter(index),
-                                          cardSize: Size(cardWidth, cardHeight),
-                                          child: _deckItem(
-                                            index,
-                                            cardWidth,
-                                            cardHeight,
+                                Offset cardCenter(int index) {
+                                  final column = index % columns;
+                                  final row = index ~/ columns;
+                                  return Offset(
+                                    contentInset +
+                                        column * (cardWidth + gap) +
+                                        cardWidth / 2,
+                                    gridTop +
+                                        row * (cardHeight + gap) +
+                                        cardHeight / 2,
+                                  );
+                                }
+
+                                return SingleChildScrollView(
+                                  child: SizedBox(
+                                    width: gridWidth,
+                                    child: Wrap(
+                                      spacing: gap,
+                                      runSpacing: gap,
+                                      children: [
+                                        for (
+                                          var index = 0;
+                                          index < itemCount;
+                                          index++
+                                        )
+                                          _AppEntrance(
+                                            controller: _gridEntryController,
+                                            origin: _entryOrigin,
+                                            center: cardCenter(index),
+                                            cardSize: Size(
+                                              cardWidth,
+                                              cardHeight,
+                                            ),
+                                            child: _deckItem(
+                                              index,
+                                              cardWidth,
+                                              cardHeight,
+                                            ),
                                           ),
-                                        ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
-                                ),
-                              );
-                            },
+                                );
+                              },
+                            ),
                           ),
                         ),
                       ),
@@ -370,10 +373,11 @@ class _HomeScreenState extends State<HomeScreen>
                     ),
                     if (_pcPanelOpen)
                       Positioned.fill(
-                        child: PcPanel(
-                          service: _pcService,
-                          onClose: _closePcPanel,
-                          keyboardInset: keyboardInset,
+                        child: RepaintBoundary(
+                          child: PcPanel(
+                            service: _pcService,
+                            onClose: _closePcPanel,
+                          ),
                         ),
                       ),
                   ],
@@ -422,8 +426,9 @@ class _SystemView extends StatelessWidget {
         ? 'Waiting for telemetry…'
         : 'Connect to your PC';
     final memoryDetail = hasData
-        ? '${formatBytes(telemetry.memoryAvailableBytes)} available\n'
-              '${formatBytes(telemetry.memoryTotalBytes)} total'
+        ? 'Available\n'
+              '${memoryPercent.round()}% of '
+              '${formatBytes(telemetry.memoryTotalBytes)} used'
         : offlineHint;
 
     Widget cpuCard(double width, double height) => _DeckGraphCard(
@@ -457,7 +462,7 @@ class _SystemView extends StatelessWidget {
       height: height,
       icon: Icons.memory_outlined,
       label: 'Memory',
-      value: hasData ? '${memoryPercent.round()}%' : '—',
+      value: hasData ? formatBytes(telemetry.memoryAvailableBytes) : '—',
       detail: memoryDetail,
       progress: hasData ? memoryPercent / 100 : null,
       progressColor: _accentBlue,
@@ -470,7 +475,9 @@ class _SystemView extends StatelessWidget {
       icon: Icons.schedule_rounded,
       label: 'Uptime',
       value: hasData ? formatUptime(telemetry.uptimeSeconds) : '—',
-      detail: hasData ? 'Since the last boot' : offlineHint,
+      detail: hasData
+          ? 'Since ${formatBootTime(telemetry.receivedAt, telemetry.uptimeSeconds)}'
+          : offlineHint,
       onTap: onConnect,
     );
 
@@ -1856,10 +1863,10 @@ class _DeckStatCardState extends State<_DeckStatCard> {
   @override
   Widget build(BuildContext context) {
     final compact = widget.height < 96;
-    final labelSize = (widget.height * 0.075).clamp(8.0, 11.5);
-    final valueSize = (widget.height * 0.17).clamp(13.0, 28.0);
-    final detailSize = (widget.height * 0.065).clamp(8.0, 11.0);
-    final iconSize = (widget.height * 0.16).clamp(13.0, 24.0);
+    final labelSize = (widget.height * 0.082).clamp(9.0, 13.0);
+    final valueSize = (widget.height * 0.28).clamp(15.0, 40.0);
+    final detailSize = (widget.height * 0.095).clamp(11.0, 15.0);
+    final iconSize = (widget.height * 0.15).clamp(14.0, 22.0);
 
     return Semantics(
       button: true,
@@ -1943,9 +1950,11 @@ class _DeckStatCardState extends State<_DeckStatCard> {
                       ),
                     )
                   : Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: widget.width * 0.08,
-                        vertical: widget.height * 0.1,
+                      padding: EdgeInsets.fromLTRB(
+                        widget.width * 0.08,
+                        widget.height * 0.09,
+                        widget.width * 0.08,
+                        widget.height * 0.1,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1973,32 +1982,46 @@ class _DeckStatCardState extends State<_DeckStatCard> {
                               ),
                             ],
                           ),
-                          const Spacer(),
-                          Text(
-                            widget.value,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: const Color(0xFFF5F5F6),
-                              fontSize: valueSize,
-                              fontWeight: FontWeight.w600,
-                              height: 1.1,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            widget.detail,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: const Color(0xFF7E8792),
-                              fontSize: detailSize,
-                              fontWeight: FontWeight.w500,
-                              height: 1.3,
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      widget.value,
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        color: const Color(0xFFF5F5F6),
+                                        fontSize: valueSize,
+                                        fontWeight: FontWeight.w600,
+                                        height: 1.1,
+                                      ),
+                                    ),
+                                    if (widget.detail.isNotEmpty) ...[
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        widget.detail,
+                                        maxLines: 2,
+                                        style: TextStyle(
+                                          color: const Color(0xFF8A93A0),
+                                          fontSize: detailSize,
+                                          fontWeight: FontWeight.w500,
+                                          height: 1.3,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                           if (widget.progress != null) ...[
-                            SizedBox(height: widget.height * 0.06),
+                            SizedBox(height: widget.height * 0.05),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(3),
                               child: LinearProgressIndicator(

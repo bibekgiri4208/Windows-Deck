@@ -17,16 +17,10 @@ const Color _pcRed = Color(0xFFFF6B6B);
 /// Full-screen overlay for discovering, pairing with and controlling the
 /// WinDeck Agent running on the PC.
 class PcPanel extends StatefulWidget {
-  const PcPanel({
-    super.key,
-    required this.service,
-    required this.onClose,
-    this.keyboardInset = 0,
-  });
+  const PcPanel({super.key, required this.service, required this.onClose});
 
   final PcService service;
   final VoidCallback onClose;
-  final double keyboardInset;
 
   @override
   State<PcPanel> createState() => _PcPanelState();
@@ -69,6 +63,11 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    // Read the inset here rather than in HomeScreen so the keyboard animation
+    // only rebuilds this panel, not the whole deck behind it (which made the
+    // keyboard feel laggy when a text field was focused).
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+
     return AnimatedBuilder(
       animation: widget.service,
       builder: (context, _) {
@@ -88,7 +87,7 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
                   builder: (context, constraints) {
                     final available = math.max(
                       0.0,
-                      constraints.maxHeight - widget.keyboardInset,
+                      constraints.maxHeight - keyboardInset,
                     );
                     final width = math.max(
                       240.0,
@@ -100,11 +99,16 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
                     final compact = height < 320;
 
                     return Padding(
-                      padding: EdgeInsets.only(bottom: widget.keyboardInset),
+                      padding: EdgeInsets.only(bottom: keyboardInset),
                       child: Center(
                         child: ScaleTransition(
                           scale: _scale,
-                          child: _frame(width, height, compact),
+                          child: _frame(
+                            width,
+                            height,
+                            compact,
+                            keyboardInset > 0,
+                          ),
                         ),
                       ),
                     );
@@ -118,7 +122,7 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
     );
   }
 
-  Widget _frame(double width, double height, bool compact) {
+  Widget _frame(double width, double height, bool compact, bool keyboardOpen) {
     return Container(
       width: width,
       height: height,
@@ -130,13 +134,18 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
         ),
         borderRadius: BorderRadius.circular(26),
         border: Border.all(color: _panelBorder),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.55),
-            blurRadius: 50,
-            offset: const Offset(0, 24),
-          ),
-        ],
+        // The 50px shadow is re-rasterised every frame while the panel is
+        // resizing for the keyboard, which made typing feel sluggish. Drop it
+        // while the keyboard is up; it is hidden behind the IME anyway.
+        boxShadow: keyboardOpen
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  blurRadius: 50,
+                  offset: const Offset(0, 24),
+                ),
+              ],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(26),

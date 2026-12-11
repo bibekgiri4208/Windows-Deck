@@ -33,3 +33,28 @@ String formatClock(DateTime time) {
   final minute = time.minute.toString().padLeft(2, '0');
   return '$hour:$minute ${time.hour < 12 ? 'AM' : 'PM'}';
 }
+
+const List<String> _monthNames = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+/// Approximate time the PC was booted, derived from the snapshot time and the
+/// reported uptime. Used as secondary text on the uptime card.
+String formatBootTime(DateTime snapshotTime, int uptimeSeconds) {
+  if (uptimeSeconds <= 0) return '—';
+
+  final bootedAt = snapshotTime.subtract(Duration(seconds: uptimeSeconds));
+  return '${_monthNames[bootedAt.month - 1]} ${bootedAt.day}, '
+      '${formatClock(bootedAt)}';
+}
