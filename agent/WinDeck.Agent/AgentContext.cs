@@ -1,6 +1,14 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace WinDeck.Agent;
+
+internal enum AgentServerStatus
+{
+    Starting,
+    Listening,
+    Failed,
+}
 
 /// <summary>
 /// Tray-only application context. There is no main window; the pairing window
@@ -15,6 +23,9 @@ internal sealed class AgentContext : ApplicationContext
     private readonly SynchronizationContext _ui;
 
     private PairingForm? _pairingForm;
+    private ToolStripMenuItem? _statusItem;
+    private ToolStripMenuItem? _pairedItem;
+    private AgentServerStatus _serverStatus;
     private bool _cleaned;
 
     public AgentContext(AgentConfig config)
@@ -27,8 +38,8 @@ internal sealed class AgentContext : ApplicationContext
         _menu = BuildMenu();
         _tray = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
-            Text = $"{AgentInfo.Name} - port {config.Port}",
+            Icon = AgentIcons.App,
+            Text = $"{AgentInfo.Name} · port {config.Port}",
             Visible = true,
             ContextMenuStrip = _menu,
         };
@@ -44,21 +55,109 @@ internal sealed class AgentContext : ApplicationContext
 
     private ContextMenuStrip BuildMenu()
     {
-        var menu = new ContextMenuStrip();
-        menu.Items.Add(new ToolStripMenuItem($"{AgentInfo.Name} v{AgentInfo.Version}")
+        var menu = new ContextMenuStrip
+        {
+            BackColor = AgentTheme.Surface,
+            ForeColor = AgentTheme.TextPrimary,
+            Font = AgentTheme.Body,
+            Renderer = new DeckMenuRenderer(),
+            ShowImageMargin = false,
+            DropShadowEnabled = true,
+            Padding = new Padding(4, 6, 4, 6),
+        };
+
+        var header = new ToolStripMenuItem($"WIN DECK AGENT  ·  v{AgentInfo.Version}")
         {
             Enabled = false,
-        });
-        menu.Items.Add(new ToolStripMenuItem($"Listening on port {_config.Port}")
+            Font = AgentTheme.SmallStrong,
+            ForeColor = AgentTheme.AccentSoft,
+            Padding = new Padding(8, 4, 8, 2),
+        };
+
+        _statusItem = new ToolStripMenuItem("Starting server…")
         {
             Enabled = false,
-        });
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Show pairing code…", null, (_, _) => ShowPairing()));
-        menu.Items.Add(new ToolStripMenuItem("Open config folder", null, (_, _) => OpenConfigFolder()));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Exit", null, (_, _) => ExitThread()));
+            ForeColor = AgentTheme.TextMuted,
+        };
+
+        _pairedItem = new ToolStripMenuItem("No paired devices yet")
+        {
+            Enabled = false,
+            ForeColor = AgentTheme.TextMuted,
+        };
+
+        var showItem = new ToolStripMenuItem(
+            "Show pairing code…",
+            null,
+            (_, _) => ShowPairing())
+        {
+            Font = AgentTheme.BodyStrong,
+            Padding = new Padding(8, 6, 8, 6),
+        };
+
+        var copyItem = new ToolStripMenuItem(
+            "Copy agent address",
+            null,
+            (_, _) => CopyAddress());
+
+        var configItem = new ToolStripMenuItem(
+            "Open config folder",
+            null,
+            (_, _) => OpenConfigFolder());
+
+        var exitItem = new ToolStripMenuItem(
+            "Quit Win Deck Agent",
+            null,
+            (_, _) => ExitThread());
+
+        menu.Items.AddRange(
+        [
+            header,
+            _statusItem,
+            _pairedItem,
+            new ToolStripSeparator(),
+            showItem,
+            copyItem,
+            configItem,
+            new ToolStripSeparator(),
+            exitItem,
+        ]);
+
+        menu.Opening += (_, _) => RefreshMenu();
         return menu;
+    }
+
+    private void RefreshMenu()
+    {
+        if (_statusItem is not null)
+        {
+            _statusItem.Text = _serverStatus switch
+            {
+                AgentServerStatus.Listening => $"Listening on port {_config.Port}",
+                AgentServerStatus.Failed => "Server failed to start",
+                _ => "Starting server…",
+            };
+        }
+
+        if (_pairedItem is not null)
+        {
+            var devices = _config.GetPairedDevices();
+            _pairedItem.Text = devices.Length == 0
+                ? "No paired devices yet"
+                : $"{devices.Length} paired {(devices.Length == 1 ? "device" : "devices")}";
+        }
+    }
+
+    private void CopyAddress()
+    {
+        try
+        {
+            Clipboard.SetText(AgentNetwork.BuildPrimaryAddress(_config.Port));
+        }
+        catch (ExternalException)
+        {
+            // Clipboard was locked by another app.
+        }
     }
 
     private async Task StartServerAsync()
@@ -66,29 +165,40 @@ internal sealed class AgentContext : ApplicationContext
         try
         {
             await _server.StartAsync();
+            RunOnUi(() => SetServerStatus(AgentServerStatus.Listening));
         }
         catch (Exception exception)
         {
-            RunOnUi(() => _tray.ShowBalloonTip(
-                5000,
-                "WinDeck Agent failed to start",
-                exception.Message,
-                ToolTipIcon.Error));
+            RunOnUi(() =>
+            {
+                SetServerStatus(AgentServerStatus.Failed);
+                _tray.ShowBalloonTip(
+                    5000,
+                    "Win Deck Agent failed to start",
+                    exception.Message,
+                    ToolTipIcon.Error);
+            });
         }
+    }
+
+    private void SetServerStatus(AgentServerStatus status)
+    {
+        _serverStatus = status;
+        RefreshMenu();
+        _pairingForm?.SetServerStatus(status);
     }
 
     private void ShowPairing()
     {
-        var pin = _config.CreatePairingPin();
-
         if (_pairingForm is { IsDisposed: false })
         {
-            _pairingForm.RefreshPin(pin);
             _pairingForm.Activate();
             return;
         }
 
-        _pairingForm = new PairingForm(_config, pin);
+        var pin = _config.CreatePairingPin();
+        _pairingForm = new PairingForm(_config, pin, OpenConfigFolder);
+        _pairingForm.SetServerStatus(_serverStatus);
         _pairingForm.FormClosed += (_, _) => _pairingForm = null;
         _pairingForm.Show();
     }
@@ -125,7 +235,10 @@ internal sealed class AgentContext : ApplicationContext
         }
         else
         {
-            _ui.Post(_ => action(), null);
+            _ui.Post(_ =>
+            {
+                if (!_cleaned) action();
+            }, null);
         }
     }
 
@@ -158,6 +271,7 @@ internal sealed class AgentContext : ApplicationContext
         _tray.Visible = false;
         _tray.Dispose();
         _menu.Dispose();
+        AgentIcons.Dispose();
 
         try
         {

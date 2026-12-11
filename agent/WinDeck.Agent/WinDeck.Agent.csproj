@@ -10,6 +10,10 @@
     <AssemblyName>WinDeck.Agent</AssemblyName>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <ApplicationIcon>../../windows/runner/resources/app_icon.ico</ApplicationIcon>
+    <AssemblyTitle>Win Deck Agent</AssemblyTitle>
+    <Product>Win Deck</Product>
+    <Version>0.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

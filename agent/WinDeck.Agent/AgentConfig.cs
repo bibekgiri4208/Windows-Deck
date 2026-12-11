@@ -38,6 +38,14 @@ internal sealed class AgentConfig
 
     public bool IsPaired => !string.IsNullOrWhiteSpace(AuthToken);
 
+    public string[] GetPairedDevices()
+    {
+        lock (_gate)
+        {
+            return PairedDevices.ToArray();
+        }
+    }
+
     public static AgentConfig Load()
     {
         Directory.CreateDirectory(Folder);

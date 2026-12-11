@@ -91,6 +91,93 @@ void main() {
     expect(gemini.dy, greaterThan(chrome.dy));
   });
 
+  testWidgets('app grid presets fill their slots and restore after restart', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 360);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    const storage = MethodChannel('win_deck/storage');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final values = <String, String>{};
+    messenger.setMockMethodCallHandler(storage, (call) async {
+      final arguments = call.arguments as Map<Object?, Object?>;
+      final key = arguments['key'] as String;
+      if (call.method == 'getString') return values[key];
+      values[key] = arguments['value'] as String;
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(storage, null));
+
+    final picker = find.byTooltip('App grid layout');
+    final emptySlots = find.byKey(const ValueKey('empty-app-slot'));
+    Finder option(String label) => find.ancestor(
+      of: find.text(label),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is CheckedPopupMenuItem,
+      ),
+    );
+    await tester.pumpWidget(const WinDeckApp());
+    await tester.pumpAndSettle();
+    expect(emptySlots, findsNothing);
+
+    for (final (label, saved, emptyCount) in [
+      ('2 × 5', '2x5', 2),
+      ('3 × 4', '3x4', 4),
+      ('2 × 4', '2x4', 0),
+      ('3 × 5', '3x5', 7),
+    ]) {
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(option(label));
+      await tester.pumpAndSettle();
+
+      final chrome = tester.getCenter(find.text('Chrome'));
+      final gemini = tester.getCenter(find.text('Gemini'));
+      if (saved.endsWith('5')) {
+        expect(gemini.dy, closeTo(chrome.dy, 1));
+        expect(gemini.dx, greaterThan(chrome.dx));
+      } else {
+        expect(gemini.dy, greaterThan(chrome.dy));
+      }
+      expect(emptySlots, findsNWidgets(emptyCount));
+      expect(values['grid.layout'], saved);
+      expect(tester.takeException(), isNull);
+    }
+
+    await tester.tap(find.byTooltip('Multimedia'));
+    await tester.pumpAndSettle();
+    expect(emptySlots, findsNothing);
+    expect(find.text('Previous'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const WinDeckApp());
+    await tester.pumpAndSettle();
+    expect(emptySlots, findsNWidgets(7));
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<CheckedPopupMenuItem>(option('3 × 5')).checked,
+      isTrue,
+    );
+
+    await tester.tap(option('3 × 5'));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(480, 240);
+    await tester.pumpAndSettle();
+    expect(emptySlots, findsNWidgets(7));
+    expect(
+      tester.getCenter(find.text('Gemini')).dy,
+      closeTo(tester.getCenter(find.text('Chrome')).dy, 1),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('top bar shows the battery status', (tester) async {
     const channel = MethodChannel('win_deck/battery');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

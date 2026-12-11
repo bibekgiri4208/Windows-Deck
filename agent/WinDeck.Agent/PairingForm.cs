@@ -1,203 +1,412 @@
-using System.Net;
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using WinDeck.Agent.Native;
 
 namespace WinDeck.Agent;
 
 /// <summary>
-/// Small dark pairing window showing the PIN and the address the phone should
-/// connect to.
+/// The agent's main window. It follows the Win Deck visual language: graphite
+/// surfaces, blue accents, rounded cards and a live pairing code.
 /// </summary>
 internal sealed class PairingForm : Form
 {
+    private const int WmNcLButtonDown = 0xA1;
+    private const int HtCaption = 0x2;
+
     private readonly AgentConfig _config;
     private readonly Label _pinLabel;
     private readonly Label _addressLabel;
     private readonly Label _pairedLabel;
+    private readonly StatusPill _statusPill;
+    private readonly System.Windows.Forms.Timer _refreshTimer = new()
+    {
+        Interval = 2500,
+    };
 
-    public PairingForm(AgentConfig config, string pin)
+    public PairingForm(AgentConfig config, string pin, Action openConfigFolder)
     {
         _config = config;
 
-        Text = "WinDeck Agent - Pair a device";
-        Icon = SystemIcons.Application;
+        SuspendLayout();
+        Text = AgentInfo.Name;
+        Icon = AgentIcons.App;
         StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        FormBorderStyle = FormBorderStyle.None;
         MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = true;
         TopMost = true;
-        ClientSize = new Size(480, 400);
-        BackColor = Color.FromArgb(22, 24, 28);
-        ForeColor = Color.White;
-        Font = new Font("Segoe UI", 10f);
+        KeyPreview = true;
+        AutoScaleDimensions = new SizeF(96f, 96f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        DoubleBuffered = true;
+        ClientSize = new Size(580, 490);
+        BackColor = AgentTheme.Background;
+        ForeColor = AgentTheme.TextPrimary;
+        Font = AgentTheme.Body;
+        Padding = new Padding(1);
+
+        var logo = new DeckLogo
+        {
+            Bounds = new Rectangle(32, 26, 44, 44),
+        };
+
+        var brand = new Label
+        {
+            Text = AgentInfo.Name,
+            Font = AgentTheme.Title,
+            ForeColor = AgentTheme.TextPrimary,
+            BackColor = Color.Transparent,
+            AutoSize = false,
+            Bounds = new Rectangle(88, 24, 250, 24),
+        };
+
+        var subtitle = new Label
+        {
+            Text = "Local PC control",
+            Font = AgentTheme.Small,
+            ForeColor = AgentTheme.TextMuted,
+            BackColor = Color.Transparent,
+            AutoSize = false,
+            Bounds = new Rectangle(88, 49, 250, 18),
+        };
+
+        _statusPill = new StatusPill
+        {
+            Bounds = new Rectangle(404, 31, 112, 28),
+        };
+
+        var closeButton = new DeckIconButton
+        {
+            AccessibleName = "Close pairing window",
+            Bounds = new Rectangle(528, 29, 32, 32),
+        };
+        closeButton.Click += (_, _) => Close();
 
         var title = new Label
         {
             Text = "Pair your phone",
-            Font = new Font("Segoe UI Semibold", 20f),
-            ForeColor = Color.FromArgb(245, 246, 248),
-            AutoSize = true,
-            Location = new Point(30, 22),
+            Font = AgentTheme.Display,
+            ForeColor = AgentTheme.TextPrimary,
+            BackColor = Color.Transparent,
+            AutoSize = false,
+            Bounds = new Rectangle(32, 78, 516, 42),
         };
 
         var hint = new Label
         {
-            Text = "Open WinDeck on your phone, connect to this PC, and enter this code:",
-            ForeColor = Color.FromArgb(190, 195, 204),
+            Text = "Open Win Deck on your phone, connect to this PC, and enter the "
+                + "code below. Both devices need to be on the same Wi-Fi network.",
+            Font = AgentTheme.Body,
+            ForeColor = AgentTheme.TextSecondary,
+            BackColor = Color.Transparent,
             AutoSize = false,
-            Size = new Size(420, 24),
-            Location = new Point(32, 64),
+            Bounds = new Rectangle(32, 121, 500, 38),
+        };
+
+        var pinCard = new DeckCard
+        {
+            Bounds = new Rectangle(32, 164, 516, 112),
+        };
+
+        var pinCaption = new Label
+        {
+            Text = "PAIRING CODE",
+            Font = AgentTheme.SmallStrong,
+            ForeColor = AgentTheme.TextMuted,
+            BackColor = Color.Transparent,
+            AutoSize = false,
+            Bounds = new Rectangle(24, 13, 200, 18),
         };
 
         _pinLabel = new Label
         {
             Text = FormatPin(pin),
-            Font = new Font("Consolas", 34f, FontStyle.Bold),
-            ForeColor = Color.FromArgb(88, 166, 255),
-            BackColor = Color.FromArgb(30, 33, 39),
-            TextAlign = ContentAlignment.MiddleCenter,
+            Font = AgentTheme.Pin,
+            ForeColor = AgentTheme.AccentSoft,
+            BackColor = Color.Transparent,
+            TextAlign = ContentAlignment.MiddleLeft,
             AutoSize = false,
-            Size = new Size(420, 70),
-            Location = new Point(30, 100),
+            Bounds = new Rectangle(22, 30, 472, 64),
         };
 
-        var addressTitle = new Label
+        pinCard.Controls.AddRange([pinCaption, _pinLabel]);
+
+        var addressCaption = new Label
         {
-            Text = "Agent address",
-            ForeColor = Color.FromArgb(190, 195, 204),
-            AutoSize = true,
-            Location = new Point(32, 194),
+            Text = $"AGENT ADDRESS  ·  {_config.DisplayName}",
+            Font = AgentTheme.SmallStrong,
+            ForeColor = AgentTheme.TextMuted,
+            BackColor = Color.Transparent,
+            AutoSize = false,
+            AutoEllipsis = true,
+            Bounds = new Rectangle(32, 289, 516, 18),
         };
 
         _addressLabel = new Label
         {
-            Text = BuildAddresses(),
-            ForeColor = Color.FromArgb(235, 237, 240),
-            Font = new Font("Consolas", 9f),
+            Text = AgentNetwork.BuildWebSocketAddresses(_config.Port),
+            Font = AgentTheme.Mono,
+            ForeColor = AgentTheme.TextSecondary,
+            BackColor = Color.Transparent,
+            TextAlign = ContentAlignment.TopLeft,
+            AutoEllipsis = true,
             AutoSize = false,
-            Size = new Size(310, 58),
-            Location = new Point(32, 218),
+            Bounds = new Rectangle(32, 309, 384, 54),
         };
 
-        var copyButton = new Button
+        var copyButton = new DeckButton
         {
-            Text = "Copy",
-            Size = new Size(96, 32),
-            Location = new Point(354, 220),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(38, 41, 48),
-            ForeColor = Color.White,
+            Text = "Copy address",
+            TabIndex = 0,
+            Bounds = new Rectangle(420, 309, 128, 38),
         };
-        copyButton.FlatAppearance.BorderColor = Color.FromArgb(70, 75, 84);
-        copyButton.Click += (_, _) => CopyAddresses();
+        copyButton.Click += (_, _) => CopyAddress();
 
-        var newCodeButton = new Button
+        var newCodeButton = new DeckButton
         {
-            Text = "New code",
-            Size = new Size(120, 36),
-            Location = new Point(30, 296),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(37, 99, 235),
-            ForeColor = Color.White,
+            Text = "Generate new code",
+            Primary = true,
+            TabIndex = 1,
+            Bounds = new Rectangle(32, 372, 200, 42),
         };
-        newCodeButton.FlatAppearance.BorderColor = Color.FromArgb(60, 130, 255);
         newCodeButton.Click += (_, _) => RefreshPin(_config.CreatePairingPin());
 
-        var closeButton = new Button
+        var closeTextButton = new DeckButton
         {
             Text = "Close",
-            Size = new Size(120, 36),
-            Location = new Point(330, 296),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(38, 41, 48),
-            ForeColor = Color.White,
+            TabIndex = 3,
+            Bounds = new Rectangle(428, 372, 120, 42),
         };
-        closeButton.FlatAppearance.BorderColor = Color.FromArgb(70, 75, 84);
-        closeButton.Click += (_, _) => Close();
+        closeTextButton.Click += (_, _) => Close();
+
+        var configButton = new DeckButton
+        {
+            Text = "Config folder",
+            TabIndex = 2,
+            Bounds = new Rectangle(244, 372, 140, 42),
+        };
+        configButton.Click += (_, _) => openConfigFolder();
 
         _pairedLabel = new Label
         {
             Text = PairedText(),
-            ForeColor = Color.FromArgb(140, 145, 155),
+            Font = AgentTheme.Body,
+            ForeColor = AgentTheme.TextMuted,
+            BackColor = Color.Transparent,
+            AutoEllipsis = true,
             AutoSize = false,
-            Size = new Size(420, 20),
-            Location = new Point(32, 340),
+            Bounds = new Rectangle(32, 422, 516, 20),
+        };
+
+        var divider = new Panel
+        {
+            BackColor = AgentTheme.Border,
+            Bounds = new Rectangle(32, 450, 516, 1),
         };
 
         var footer = new Label
         {
-            Text = "Phone and PC must be on the same Wi-Fi. Allow WinDeck through Windows Firewall.",
-            ForeColor = Color.FromArgb(120, 125, 134),
+            Text = "If your phone can’t find this PC, allow Win Deck through Windows Firewall.",
+            Font = AgentTheme.Small,
+            ForeColor = AgentTheme.TextMuted,
+            BackColor = Color.Transparent,
             AutoSize = false,
-            Size = new Size(420, 34),
-            Location = new Point(32, 362),
+            Bounds = new Rectangle(32, 459, 516, 28),
         };
 
         Controls.AddRange(
         [
+            logo,
+            brand,
+            subtitle,
+            _statusPill,
+            closeButton,
             title,
             hint,
-            _pinLabel,
-            addressTitle,
+            pinCard,
+            addressCaption,
             _addressLabel,
             copyButton,
             newCodeButton,
-            closeButton,
+            closeTextButton,
+            configButton,
             _pairedLabel,
+            divider,
             footer,
         ]);
-    }
 
-    public void RefreshPin(string pin)
-    {
-        if (IsDisposed)
+        foreach (var dragSurface in new Control[] { this, logo, brand, subtitle, title })
         {
-            return;
+            dragSurface.MouseDown += BeginWindowDrag;
         }
 
+        _refreshTimer.Tick += (_, _) => RefreshAddresses();
+        _refreshTimer.Start();
+        ResumeLayout();
+    }
+
+    public void SetServerStatus(AgentServerStatus status)
+    {
+        (_statusPill.Text, _statusPill.DotColor) = status switch
+        {
+            AgentServerStatus.Listening => ("LISTENING", AgentTheme.Green),
+            AgentServerStatus.Failed => ("OFFLINE", AgentTheme.Red),
+            _ => ("STARTING", AgentTheme.Amber),
+        };
+        _statusPill.Invalidate();
+    }
+
+    private void RefreshPin(string pin)
+    {
         _pinLabel.Text = FormatPin(pin);
         _pairedLabel.Text = PairedText();
     }
 
-    private string PairedText()
-        => _config.PairedDevices.Count == 0
-            ? "Waiting for a device…"
-            : $"Paired devices: {string.Join(", ", _config.PairedDevices)}";
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        var workArea = Screen.FromControl(this).WorkingArea;
+        var width = Math.Min(Width, workArea.Width);
+        var height = Math.Min(Height, workArea.Height);
+        if (width != Width || height != Height)
+        {
+            AutoScroll = true;
+            Bounds = new Rectangle(
+                workArea.Left + (workArea.Width - width) / 2,
+                workArea.Top + (workArea.Height - height) / 2,
+                width,
+                height);
+        }
 
-    private void CopyAddresses()
+        RefreshAddresses();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Escape)
+        {
+            e.Handled = true;
+            Close();
+            return;
+        }
+
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (Width < 2 || Height < 2)
+        {
+            return;
+        }
+
+        using var path = AgentTheme.Rounded(
+            new Rectangle(0, 0, Width, Height),
+            LogicalToDeviceUnits(26));
+        var previous = Region;
+        Region = new Region(path);
+        previous?.Dispose();
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        var graphics = e.Graphics;
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+
+        using (var fill = new LinearGradientBrush(
+            ClientRectangle,
+            AgentTheme.BackgroundTop,
+            AgentTheme.Background,
+            90f))
+        {
+            graphics.FillRectangle(fill, ClientRectangle);
+        }
+
+        AgentTheme.DrawGlow(
+            graphics,
+            new Rectangle(-220, -260, 620, 620),
+            AgentTheme.Accent,
+            0.16f);
+
+        AgentTheme.DrawGlow(
+            graphics,
+            new Rectangle(300, 300, 520, 520),
+            AgentTheme.AccentDeep,
+            0.1f);
+
+        var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
+        using var path = AgentTheme.Rounded(bounds, LogicalToDeviceUnits(26));
+        using var pen = new Pen(AgentTheme.BorderStrong);
+        graphics.DrawPath(pen, path);
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+            parameters.ClassStyle |= 0x00020000; // CS_DROPSHADOW
+            return parameters;
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _refreshTimer.Stop();
+            _refreshTimer.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+
+    private void BeginWindowDrag(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left)
+        {
+            return;
+        }
+
+        // Let Windows perform the drag so it stays correct under DPI scaling
+        // and across monitors, exactly like a normal title bar.
+        NativeMethods.ReleaseCapture();
+        NativeMethods.SendMessage(
+            Handle,
+            WmNcLButtonDown,
+            (IntPtr)HtCaption,
+            IntPtr.Zero);
+    }
+
+    private void RefreshAddresses()
+    {
+        var address = AgentNetwork.BuildWebSocketAddresses(_config.Port);
+        if (_addressLabel.Text != address)
+        {
+            _addressLabel.Text = address;
+        }
+    }
+
+    private string PairedText()
+    {
+        var devices = _config.GetPairedDevices();
+        return devices.Length == 0
+            ? "No devices paired yet. Waiting for your phone…"
+            : $"Paired: {string.Join(", ", devices)}";
+    }
+
+    private void CopyAddress()
     {
         try
         {
-            Clipboard.SetText(BuildAddresses());
+            Clipboard.SetText(AgentNetwork.BuildPrimaryAddress(_config.Port));
         }
         catch (ExternalException)
         {
             // Clipboard was locked by another app; nothing to do.
         }
-    }
-
-    private string BuildAddresses()
-    {
-        var addresses = NetworkInterface.GetAllNetworkInterfaces()
-            .Where(network =>
-                network.OperationalStatus == OperationalStatus.Up
-                && network.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-            .SelectMany(network => network.GetIPProperties().UnicastAddresses)
-            .Where(address => address.Address.AddressFamily == AddressFamily.InterNetwork)
-            .Select(address => address.Address.ToString())
-            .Distinct()
-            .ToList();
-
-        if (addresses.Count == 0)
-        {
-            addresses.Add("127.0.0.1");
-        }
-
-        return string.Join(
-            Environment.NewLine,
-            addresses.Select(address => $"ws://{address}:{_config.Port}/ws"));
     }
 
     private static string FormatPin(string pin) => string.Join(" ", pin.ToCharArray());

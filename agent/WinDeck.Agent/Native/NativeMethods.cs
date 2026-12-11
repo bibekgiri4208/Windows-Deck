@@ -75,6 +75,16 @@ internal static class NativeMethods
     internal static extern uint SendInput(uint inputCount, Input[] inputs, int sizeOfInput);
 
     [DllImport("user32.dll")]
+    internal static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    internal static extern IntPtr SendMessage(
+        IntPtr window,
+        int message,
+        IntPtr wParam,
+        IntPtr lParam);
+
+    [DllImport("user32.dll")]
     internal static extern bool LockWorkStation();
 
     [DllImport("powrprof.dll", SetLastError = true)]

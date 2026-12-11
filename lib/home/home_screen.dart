@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../pc/pc_formats.dart';
 import '../pc/pc_service.dart';
+import '../pc/pc_store.dart';
 import 'battery_service.dart';
 import 'pc_panel.dart';
 
@@ -38,6 +39,30 @@ const List<_ProfileSpec> _profiles = [
 const int _productivityProfile = 0;
 const int _multimediaProfile = 1;
 const int _systemProfile = 2;
+
+/// Preset app-grid shapes. The values are rows × columns.
+enum _GridLayout {
+  twoByFour(2, 4),
+  twoByFive(2, 5),
+  threeByFour(3, 4),
+  threeByFive(3, 5);
+
+  const _GridLayout(this.rows, this.columns);
+
+  final int rows;
+  final int columns;
+
+  String get label => '$rows × $columns';
+  String get storageValue => '${rows}x$columns';
+  int get slots => rows * columns;
+
+  static _GridLayout fromStorage(String? value) {
+    for (final layout in values) {
+      if (layout.storageValue == value) return layout;
+    }
+    return twoByFour;
+  }
+}
 
 /// Compact storage rows shared by the bounded and scrolling drive layouts.
 const double _driveRowHeight = 68;
@@ -100,8 +125,12 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen>
     with SingleTickerProviderStateMixin {
+  static const String _gridLayoutKey = 'grid.layout';
+
   int _selectedApp = 0;
   int _selectedProfile = 0;
+  _GridLayout _gridLayout = _GridLayout.twoByFour;
+  bool _gridLayoutChosen = false;
 
   static const List<_DeckApp> _productivityApps = [
     _DeckApp(name: 'Chrome', asset: 'assets/icons/chrome.svg'),
@@ -131,6 +160,17 @@ class _HomeScreenState extends State<HomeScreen>
     );
     _ownsPcService = widget.pcService == null;
     _pcService = widget.pcService ?? PcService();
+    _restoreGridLayout();
+  }
+
+  Future<void> _restoreGridLayout() async {
+    final saved = await PcStore.read(_gridLayoutKey);
+    if (!mounted || _gridLayoutChosen) return;
+
+    final layout = _GridLayout.fromStorage(saved);
+    if (layout != _gridLayout) {
+      setState(() => _gridLayout = layout);
+    }
   }
 
   @override
@@ -147,22 +187,34 @@ class _HomeScreenState extends State<HomeScreen>
   void _closePcPanel() => setState(() => _pcPanelOpen = false);
 
   void _selectProfile(int index, Offset globalOrigin) {
-    final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
-    final origin = stackBox != null
-        ? stackBox.globalToLocal(globalOrigin)
-        : globalOrigin;
-
     setState(() {
       _selectedProfile = index;
       _selectedApp = 0;
-      _entryOrigin = origin;
     });
-    _gridEntryController.forward(from: 0);
+    _animateDeckFrom(globalOrigin);
   }
 
-  int get _deckItemCount => _selectedProfile == _productivityProfile
-      ? _productivityApps.length
-      : _mediaActions.length;
+  void _selectGridLayout(_GridLayout layout, Offset globalOrigin) {
+    _gridLayoutChosen = true;
+    final changed = layout != _gridLayout;
+    if (changed || _selectedProfile != _productivityProfile) {
+      setState(() {
+        if (_selectedProfile != _productivityProfile) _selectedApp = 0;
+        _selectedProfile = _productivityProfile;
+        _gridLayout = layout;
+      });
+      _animateDeckFrom(globalOrigin);
+    }
+    unawaited(PcStore.write(_gridLayoutKey, layout.storageValue));
+  }
+
+  void _animateDeckFrom(Offset globalOrigin) {
+    final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    _entryOrigin = stackBox != null
+        ? stackBox.globalToLocal(globalOrigin)
+        : globalOrigin;
+    _gridEntryController.forward(from: 0);
+  }
 
   Widget _deckItem(int index, double width, double height) {
     if (_selectedProfile == _multimediaProfile) {
@@ -213,18 +265,29 @@ class _HomeScreenState extends State<HomeScreen>
                     : width >= 800
                     ? 32.0
                     : 20.0;
-                final isLandscape = width > height;
-                final columns = isLandscape && width >= 560
+                final productivity = _selectedProfile == _productivityProfile;
+                final fallbackColumns = width > height && width >= 560
                     ? 4
                     : width >= 300
                     ? 2
                     : 1;
-                final maxGridWidth = columns == 4 ? 1020.0 : 560.0;
-                final gap = columns == 4 ? 22.0 : 16.0;
+                final columns = productivity
+                    ? _gridLayout.columns
+                    : fallbackColumns;
+                final maxGridWidth = switch (columns) {
+                  5 => 1180.0,
+                  4 => 1020.0,
+                  _ => 560.0,
+                };
                 const gridScale = 0.92;
                 final gridWidth =
                     (width - horizontalPadding * 2).clamp(0.0, maxGridWidth) *
                     gridScale;
+                final gap = productivity
+                    ? (gridWidth * 0.025).clamp(0.0, 22.0)
+                    : columns == 4
+                    ? 22.0
+                    : 16.0;
                 // Left/right edge of the centered app grid, so the floating
                 // overlay (clock and bar) lines up with the grid columns.
                 final contentInset = (width - gridWidth) / 2;
@@ -234,8 +297,13 @@ class _HomeScreenState extends State<HomeScreen>
                 const bottomClearance = 24.0;
 
                 final cardWidth = (gridWidth - gap * (columns - 1)) / columns;
-                final availableHeight =
-                    height - topBarClearance - bottomClearance;
+                final availableHeight = math.max(
+                  0.0,
+                  height - topBarClearance - bottomClearance,
+                );
+                final rowGap = productivity
+                    ? math.min(gap, (availableHeight * 0.045).clamp(4.0, 22.0))
+                    : gap;
 
                 return Stack(
                   key: _stackKey,
@@ -268,64 +336,76 @@ class _HomeScreenState extends State<HomeScreen>
                                   );
                                 }
 
-                                final itemCount = _deckItemCount;
-                                final rows = math.max(
-                                  1,
-                                  (itemCount / columns).ceil(),
-                                );
+                                final itemCount = productivity
+                                    ? _productivityApps.length
+                                    : _mediaActions.length;
+                                final slotCount = productivity
+                                    ? _gridLayout.slots
+                                    : itemCount;
+                                final rows = (slotCount / columns).ceil();
                                 final fitCardHeight = math.max(
-                                  48.0,
-                                  (availableHeight - gap * (rows - 1)) / rows,
+                                  productivity ? 40.0 : 48.0,
+                                  (availableHeight - rowGap * (rows - 1)) /
+                                      rows,
                                 );
                                 final cardHeight = math.min(
-                                  cardWidth * 0.8,
+                                  math.max(40.0, cardWidth * 0.8),
                                   fitCardHeight,
                                 );
-                                final wrapHeight =
-                                    rows * cardHeight + (rows - 1) * gap;
+                                final gridHeight =
+                                    rows * cardHeight + (rows - 1) * rowGap;
                                 final gridTop =
                                     topBarClearance +
-                                    (availableHeight - wrapHeight) / 2;
+                                    math.max(
+                                          0.0,
+                                          availableHeight - gridHeight,
+                                        ) /
+                                        2;
 
-                                Offset cardCenter(int index) {
-                                  final column = index % columns;
-                                  final row = index ~/ columns;
-                                  return Offset(
-                                    contentInset +
-                                        column * (cardWidth + gap) +
-                                        cardWidth / 2,
-                                    gridTop +
-                                        row * (cardHeight + gap) +
-                                        cardHeight / 2,
+                                Widget slot(int index) {
+                                  final left =
+                                      (index % columns) * (cardWidth + gap);
+                                  final top =
+                                      (index ~/ columns) *
+                                      (cardHeight + rowGap);
+                                  return Positioned(
+                                    left: left,
+                                    top: top,
+                                    width: cardWidth,
+                                    height: cardHeight,
+                                    child: _AppEntrance(
+                                      controller: _gridEntryController,
+                                      origin: _entryOrigin,
+                                      center: Offset(
+                                        contentInset + left + cardWidth / 2,
+                                        gridTop + top + cardHeight / 2,
+                                      ),
+                                      cardSize: Size(cardWidth, cardHeight),
+                                      child: index < itemCount
+                                          ? _deckItem(
+                                              index,
+                                              cardWidth,
+                                              cardHeight,
+                                            )
+                                          : const _EmptyAppSlot(),
+                                    ),
                                   );
                                 }
 
                                 return SingleChildScrollView(
+                                  key: ValueKey(
+                                    productivity
+                                        ? _gridLayout
+                                        : _multimediaProfile,
+                                  ),
                                   child: SizedBox(
                                     width: gridWidth,
-                                    child: Wrap(
-                                      spacing: gap,
-                                      runSpacing: gap,
+                                    height: gridHeight,
+                                    child: Stack(
+                                      clipBehavior: Clip.none,
                                       children: [
-                                        for (
-                                          var index = 0;
-                                          index < itemCount;
-                                          index++
-                                        )
-                                          _AppEntrance(
-                                            controller: _gridEntryController,
-                                            origin: _entryOrigin,
-                                            center: cardCenter(index),
-                                            cardSize: Size(
-                                              cardWidth,
-                                              cardHeight,
-                                            ),
-                                            child: _deckItem(
-                                              index,
-                                              cardWidth,
-                                              cardHeight,
-                                            ),
-                                          ),
+                                        for (var i = 0; i < slotCount; i++)
+                                          slot(i),
                                       ],
                                     ),
                                   ),
@@ -365,6 +445,8 @@ class _HomeScreenState extends State<HomeScreen>
                                 child: _ProfileBar(
                                   selectedIndex: _selectedProfile,
                                   onSelected: _selectProfile,
+                                  gridLayout: _gridLayout,
+                                  onGridLayoutSelected: _selectGridLayout,
                                   pcService: _pcService,
                                   onPcTap: _openPcPanel,
                                 ),
@@ -1023,12 +1105,16 @@ class _ProfileBar extends StatelessWidget {
   const _ProfileBar({
     required this.selectedIndex,
     required this.onSelected,
+    required this.gridLayout,
+    required this.onGridLayoutSelected,
     required this.pcService,
     required this.onPcTap,
   });
 
   final int selectedIndex;
   final _ProfileSelected onSelected;
+  final _GridLayout gridLayout;
+  final void Function(_GridLayout, Offset) onGridLayoutSelected;
   final PcService pcService;
   final VoidCallback onPcTap;
 
@@ -1098,6 +1184,41 @@ class _ProfileBar extends StatelessWidget {
                   const _BatteryPill(),
                   const SizedBox(width: 8),
                   _PcConnectButton(state: pcService.state, onTap: onPcTap),
+                ],
+              );
+            },
+          ),
+          const SizedBox(width: 4),
+          Builder(
+            builder: (context) {
+              return PopupMenuButton<_GridLayout>(
+                tooltip: 'App grid layout',
+                initialValue: gridLayout,
+                position: PopupMenuPosition.under,
+                icon: const Icon(
+                  Icons.grid_view_rounded,
+                  color: Color(0xFFC5CAD1),
+                  size: 18,
+                ),
+                constraints: const BoxConstraints(minWidth: 140),
+                color: const Color(0xFF1E2024),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                onSelected: (layout) {
+                  final box = context.findRenderObject()! as RenderBox;
+                  onGridLayoutSelected(
+                    layout,
+                    box.localToGlobal(box.size.center(Offset.zero)),
+                  );
+                },
+                itemBuilder: (_) => [
+                  for (final layout in _GridLayout.values)
+                    CheckedPopupMenuItem(
+                      value: layout,
+                      checked: layout == gridLayout,
+                      child: Text(layout.label),
+                    ),
                 ],
               );
             },
@@ -2368,6 +2489,22 @@ class _AppEntranceState extends State<_AppEntrance> {
   }
 }
 
+class _EmptyAppSlot extends StatelessWidget {
+  const _EmptyAppSlot();
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      key: const ValueKey('empty-app-slot'),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101215),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF25282D)),
+      ),
+    );
+  }
+}
+
 class _AppCard extends StatefulWidget {
   const _AppCard({
     required this.app,
@@ -2393,7 +2530,10 @@ class _AppCardState extends State<_AppCard> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
-    final iconSize = (widget.height * 0.44).clamp(18.0, 88.0);
+    final iconSize = math.min(
+      widget.width * 0.65,
+      (widget.height * 0.44).clamp(18.0, 88.0),
+    );
     final labelSize = (math.min(widget.width, widget.height) * 0.12).clamp(
       9.0,
       18.0,
@@ -2422,25 +2562,31 @@ class _AppCardState extends State<_AppCard> {
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _AppIcon(app: widget.app, size: iconSize),
-                      SizedBox(height: (iconSize * 0.1).clamp(2.0, 9.0)),
-                      Text(
-                        widget.app.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: const Color(0xFFF5F5F6),
-                          fontSize: labelSize,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: -0.15,
-                          height: 1.1,
+                  bottom: widget.height < 72 ? 8 : 0,
+                  child: MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 1.25,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Flexible(
+                          child: _AppIcon(app: widget.app, size: iconSize),
                         ),
-                      ),
-                    ],
+                        SizedBox(height: (iconSize * 0.1).clamp(2.0, 9.0)),
+                        Text(
+                          widget.app.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: const Color(0xFFF5F5F6),
+                            fontSize: labelSize,
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: -0.15,
+                            height: 1.1,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 Positioned(
