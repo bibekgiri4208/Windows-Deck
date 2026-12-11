@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -126,6 +128,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen>
     with SingleTickerProviderStateMixin {
   static const String _gridLayoutKey = 'grid.layout';
+  static const String _shortcutsKey = 'grid.shortcuts';
 
   int _selectedApp = 0;
   int _selectedProfile = 0;
@@ -133,6 +136,11 @@ class _HomeScreenState extends State<HomeScreen>
   bool _gridLayoutChosen = false;
   bool _gridLayoutRestored = false;
   String? _appliedGridRevision;
+  List<PcShortcut>? _shortcutTiles;
+  bool _receivedShortcuts = false;
+  int _shortcutPage = 0;
+  bool _switchingProfile = false;
+  PcTelemetry? _profileSwitchSnapshot;
 
   static const List<_DeckApp> _productivityApps = [
     _DeckApp(name: 'Chrome', asset: 'assets/icons/chrome.svg'),
@@ -162,8 +170,53 @@ class _HomeScreenState extends State<HomeScreen>
     );
     _ownsPcService = widget.pcService == null;
     _pcService = widget.pcService ?? PcService();
-    _pcService.addListener(_applyPcGridLayout);
+    _pcService.addListener(_syncPcDeck);
     _restoreGridLayout();
+    _restoreShortcuts();
+  }
+
+  Future<void> _restoreShortcuts() async {
+    final saved = await PcStore.read(_shortcutsKey);
+    if (!mounted || _receivedShortcuts || saved == null) return;
+
+    try {
+      final shortcuts = parsePcShortcuts(jsonDecode(saved));
+      if (shortcuts != null) setState(() => _shortcutTiles = shortcuts);
+    } on FormatException {
+      // Ignore an unreadable cached deck.
+    }
+  }
+
+  void _syncPcDeck() {
+    _applyPcGridLayout();
+    final telemetry = _pcService.telemetry;
+    if (!_pcService.isConnected || telemetry == null) return;
+
+    if (!identical(telemetry, _profileSwitchSnapshot)) {
+      _profileSwitchSnapshot = null;
+    }
+    _receivedShortcuts = true;
+    final shortcuts = telemetry.shortcuts;
+    if (listEquals(shortcuts, _shortcutTiles)) return;
+    setState(() {
+      _shortcutTiles = shortcuts;
+      _shortcutPage = 0;
+      if (_selectedProfile == _productivityProfile) _selectedApp = 0;
+    });
+
+    if (shortcuts == null) {
+      unawaited(PcStore.remove(_shortcutsKey));
+    } else {
+      unawaited(
+        PcStore.write(
+          _shortcutsKey,
+          jsonEncode([
+            for (final item in shortcuts)
+              {'id': item.id, 'name': item.name, 'icon': item.icon},
+          ]),
+        ),
+      );
+    }
   }
 
   Future<void> _restoreGridLayout() async {
@@ -174,7 +227,10 @@ class _HomeScreenState extends State<HomeScreen>
     final layout = _GridLayout.fromStorage(parts?.first);
     _appliedGridRevision = parts?.length == 2 ? parts?.last : null;
     if (!_gridLayoutChosen && layout != null && layout != _gridLayout) {
-      setState(() => _gridLayout = layout);
+      setState(() {
+        _gridLayout = layout;
+        _shortcutPage = 0;
+      });
     }
     _gridLayoutRestored = true;
     if (_gridLayoutChosen) _saveGridLayout();
@@ -197,7 +253,10 @@ class _HomeScreenState extends State<HomeScreen>
     // must not undo a new choice made with the phone's picker.
     _appliedGridRevision = update.revision;
     if (_gridLayout != layout) {
-      setState(() => _gridLayout = layout);
+      setState(() {
+        _gridLayout = layout;
+        _shortcutPage = 0;
+      });
     }
     _saveGridLayout();
   }
@@ -215,7 +274,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   @override
   void dispose() {
-    _pcService.removeListener(_applyPcGridLayout);
+    _pcService.removeListener(_syncPcDeck);
     _gridEntryController.dispose();
     if (_ownsPcService) {
       _pcService.dispose();
@@ -231,6 +290,7 @@ class _HomeScreenState extends State<HomeScreen>
     setState(() {
       _selectedProfile = index;
       _selectedApp = 0;
+      _shortcutPage = 0;
     });
     _animateDeckFrom(globalOrigin);
   }
@@ -243,6 +303,7 @@ class _HomeScreenState extends State<HomeScreen>
         if (_selectedProfile != _productivityProfile) _selectedApp = 0;
         _selectedProfile = _productivityProfile;
         _gridLayout = layout;
+        _shortcutPage = 0;
       });
       _animateDeckFrom(globalOrigin);
     }
@@ -255,6 +316,34 @@ class _HomeScreenState extends State<HomeScreen>
         ? stackBox.globalToLocal(globalOrigin)
         : globalOrigin;
     _gridEntryController.forward(from: 0);
+  }
+
+  Future<void> _selectPcProfile(
+    PcGridProfile profile,
+    Offset globalOrigin,
+  ) async {
+    if (!_pcService.isConnected || _switchingProfile) return;
+    if (_pcService.telemetry?.activeProfileId != profile.id) {
+      _switchingProfile = true;
+      final selected = await _pcService.selectGridProfile(profile.id);
+      if (!mounted) return;
+      _switchingProfile = false;
+      if (!selected) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _pcService.error ?? 'Could not switch to ${profile.name}.',
+            ),
+          ),
+        );
+        return;
+      }
+      final telemetry = _pcService.telemetry;
+      _profileSwitchSnapshot = telemetry?.activeProfileId == profile.id
+          ? null
+          : telemetry;
+    }
+    _selectProfile(_productivityProfile, globalOrigin);
   }
 
   Widget _deckItem(int index, double width, double height) {
@@ -273,13 +362,44 @@ class _HomeScreenState extends State<HomeScreen>
       );
     }
 
-    final app = _productivityApps[index];
+    final shortcut = _shortcutTiles?[index];
+    final app = shortcut == null
+        ? _productivityApps[index]
+        : _DeckApp.shortcut(shortcut);
     return _AppCard(
       app: app,
       width: width,
       height: height,
       selected: _selectedApp == index,
-      onTap: () => setState(() => _selectedApp = index),
+      onTap: () {
+        setState(() => _selectedApp = index);
+        if (shortcut != null) unawaited(_launchShortcut(shortcut));
+      },
+    );
+  }
+
+  Future<void> _launchShortcut(PcShortcut shortcut) async {
+    if (!_pcService.isConnected) {
+      _openPcPanel();
+      return;
+    }
+    final current = _pcService.telemetry?.shortcuts;
+    if (_switchingProfile ||
+        _profileSwitchSnapshot != null ||
+        current == null ||
+        !current.contains(shortcut)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Wait for the PC shortcuts to sync.')),
+      );
+      return;
+    }
+
+    final launched = await _pcService.launchShortcut(shortcut.id);
+    if (!mounted || launched) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(_pcService.error ?? 'Could not open ${shortcut.name}.'),
+      ),
     );
   }
 
@@ -307,6 +427,12 @@ class _HomeScreenState extends State<HomeScreen>
                     ? 32.0
                     : 20.0;
                 final productivity = _selectedProfile == _productivityProfile;
+                final appCount =
+                    _shortcutTiles?.length ?? _productivityApps.length;
+                final pageCount = (appCount / _gridLayout.slots).ceil();
+                final showPager = productivity && pageCount > 1;
+                final page = _shortcutPage;
+                final pageStart = showPager ? page * _gridLayout.slots : 0;
                 final fallbackColumns = width > height && width >= 560
                     ? 4
                     : width >= 300
@@ -335,7 +461,7 @@ class _HomeScreenState extends State<HomeScreen>
                 // Height reserved so the app grid never sits under the floating
                 // profile bar.
                 const topBarClearance = 84.0;
-                const bottomClearance = 24.0;
+                final bottomClearance = showPager ? 52.0 : 24.0;
 
                 final cardWidth = (gridWidth - gap * (columns - 1)) / columns;
                 final availableHeight = math.max(
@@ -378,7 +504,10 @@ class _HomeScreenState extends State<HomeScreen>
                                 }
 
                                 final itemCount = productivity
-                                    ? _productivityApps.length
+                                    ? math.min(
+                                        appCount - pageStart,
+                                        _gridLayout.slots,
+                                      )
                                     : _mediaActions.length;
                                 final slotCount = productivity
                                     ? _gridLayout.slots
@@ -424,7 +553,7 @@ class _HomeScreenState extends State<HomeScreen>
                                       cardSize: Size(cardWidth, cardHeight),
                                       child: index < itemCount
                                           ? _deckItem(
-                                              index,
+                                              pageStart + index,
                                               cardWidth,
                                               cardHeight,
                                             )
@@ -436,7 +565,7 @@ class _HomeScreenState extends State<HomeScreen>
                                 return SingleChildScrollView(
                                   key: ValueKey(
                                     productivity
-                                        ? _gridLayout
+                                        ? (_gridLayout, pageStart)
                                         : _multimediaProfile,
                                   ),
                                   child: SizedBox(
@@ -457,6 +586,42 @@ class _HomeScreenState extends State<HomeScreen>
                         ),
                       ),
                     ),
+                    if (showPager)
+                      Positioned(
+                        bottom: 4,
+                        left: contentInset,
+                        right: contentInset,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            IconButton(
+                              tooltip: 'Previous grid page',
+                              onPressed: page == 0
+                                  ? null
+                                  : () => setState(
+                                      () => _shortcutPage = page - 1,
+                                    ),
+                              icon: const Icon(Icons.chevron_left_rounded),
+                            ),
+                            Text(
+                              '${page + 1} / $pageCount',
+                              style: const TextStyle(
+                                color: Color(0xFFB7C1CF),
+                                fontSize: 12,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Next grid page',
+                              onPressed: page + 1 == pageCount
+                                  ? null
+                                  : () => setState(
+                                      () => _shortcutPage = page + 1,
+                                    ),
+                              icon: const Icon(Icons.chevron_right_rounded),
+                            ),
+                          ],
+                        ),
+                      ),
                     Positioned(
                       top: 14,
                       left: contentInset,
@@ -488,6 +653,7 @@ class _HomeScreenState extends State<HomeScreen>
                                   onSelected: _selectProfile,
                                   gridLayout: _gridLayout,
                                   onGridLayoutSelected: _selectGridLayout,
+                                  onPcProfileSelected: _selectPcProfile,
                                   pcService: _pcService,
                                   onPcTap: _openPcPanel,
                                 ),
@@ -1148,6 +1314,7 @@ class _ProfileBar extends StatelessWidget {
     required this.onSelected,
     required this.gridLayout,
     required this.onGridLayoutSelected,
+    required this.onPcProfileSelected,
     required this.pcService,
     required this.onPcTap,
   });
@@ -1156,6 +1323,7 @@ class _ProfileBar extends StatelessWidget {
   final _ProfileSelected onSelected;
   final _GridLayout gridLayout;
   final void Function(_GridLayout, Offset) onGridLayoutSelected;
+  final void Function(PcGridProfile, Offset) onPcProfileSelected;
   final PcService pcService;
   final VoidCallback onPcTap;
 
@@ -1232,9 +1400,8 @@ class _ProfileBar extends StatelessWidget {
           const SizedBox(width: 4),
           Builder(
             builder: (context) {
-              return PopupMenuButton<_GridLayout>(
+              return PopupMenuButton<Object>(
                 tooltip: 'App grid layout',
-                initialValue: gridLayout,
                 position: PopupMenuPosition.under,
                 icon: const Icon(
                   Icons.grid_view_rounded,
@@ -1246,21 +1413,47 @@ class _ProfileBar extends StatelessWidget {
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
                 ),
-                onSelected: (layout) {
+                onSelected: (value) {
                   final box = context.findRenderObject()! as RenderBox;
-                  onGridLayoutSelected(
-                    layout,
-                    box.localToGlobal(box.size.center(Offset.zero)),
+                  final origin = box.localToGlobal(
+                    box.size.center(Offset.zero),
                   );
+                  if (value is _GridLayout) {
+                    onGridLayoutSelected(value, origin);
+                  } else if (value is PcGridProfile) {
+                    onPcProfileSelected(value, origin);
+                  }
                 },
-                itemBuilder: (_) => [
-                  for (final layout in _GridLayout.values)
-                    CheckedPopupMenuItem(
-                      value: layout,
-                      checked: layout == gridLayout,
-                      child: Text(layout.label),
-                    ),
-                ],
+                itemBuilder: (_) {
+                  final deck = pcService.telemetry;
+                  return [
+                    if (pcService.isConnected &&
+                        deck != null &&
+                        deck.profiles.length > 1) ...[
+                      const PopupMenuItem<Object>(
+                        enabled: false,
+                        child: Text('Grid profiles'),
+                      ),
+                      for (final profile in deck.profiles)
+                        CheckedPopupMenuItem<Object>(
+                          value: profile,
+                          checked: profile.id == deck.activeProfileId,
+                          child: Text(profile.name),
+                        ),
+                      const PopupMenuDivider(),
+                      const PopupMenuItem<Object>(
+                        enabled: false,
+                        child: Text('Rows × columns'),
+                      ),
+                    ],
+                    for (final layout in _GridLayout.values)
+                      CheckedPopupMenuItem<Object>(
+                        value: layout,
+                        checked: layout == gridLayout,
+                        child: Text(layout.label),
+                      ),
+                  ];
+                },
               );
             },
           ),
@@ -2674,6 +2867,15 @@ class _AppIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final asset = app.asset;
 
+    if (asset == null) {
+      final (icon, color) = switch (app.icon) {
+        'youtube' => (Icons.smart_display_rounded, const Color(0xFFFF514F)),
+        'gmail' => (Icons.mail_outline_rounded, const Color(0xFF92B7FC)),
+        _ => (Icons.desktop_windows_rounded, const Color(0xFF92B7FC)),
+      };
+      return Icon(icon, size: size, color: color);
+    }
+
     if (asset.toLowerCase().endsWith('.svg')) {
       return SizedBox.square(
         dimension: size,
@@ -2700,8 +2902,26 @@ class _AppIcon extends StatelessWidget {
 }
 
 class _DeckApp {
-  const _DeckApp({required this.name, required this.asset});
+  const _DeckApp({required this.name, required this.asset}) : icon = null;
+
+  _DeckApp.shortcut(PcShortcut shortcut)
+    : name = shortcut.name,
+      icon = shortcut.icon,
+      asset = switch (shortcut.icon) {
+        'chatgpt' => 'assets/icons/openai.svg',
+        'gemini' => 'assets/icons/gemini.svg',
+        'github' => 'assets/icons/github.svg',
+        'claude' => 'assets/icons/claude.svg',
+        'chrome' => 'assets/icons/chrome.svg',
+        'edge' => 'assets/icons/edge.svg',
+        'vscode' => 'assets/icons/vscode.svg',
+        'explorer' => 'assets/icons/fileexplorer.svg',
+        'unity' => 'assets/icons/unity.svg',
+        'spotify' => 'assets/icons/spotify.svg',
+        _ => null,
+      };
 
   final String name;
-  final String asset;
+  final String? asset;
+  final String? icon;
 }

@@ -15,7 +15,8 @@ internal static class ActionDispatcher
     public static object? Invoke(
         string? action,
         JsonElement? payload,
-        TelemetryProvider telemetry)
+        TelemetryProvider telemetry,
+        AgentConfig config)
     {
         switch (action)
         {
@@ -28,6 +29,17 @@ internal static class ActionDispatcher
             case "action.launch":
                 Launch(payload);
                 return new { launched = true };
+
+            case "action.shortcut":
+                var id = RequireString(payload, "id");
+                var shortcut = config.GetDeck().Active.Shortcuts?.FirstOrDefault(item => item.Id == id)
+                    ?? throw new InvalidOperationException("This shortcut is no longer on the PC’s grid.");
+                ShortcutCatalog.Launch(shortcut);
+                return new { launched = true };
+
+            case "action.profile":
+                config.ActivateProfile(RequireString(payload, "id"));
+                return new { selected = true };
 
             case "action.hotkey":
                 InputActions.SendHotkey(RequireString(payload, "keys"));

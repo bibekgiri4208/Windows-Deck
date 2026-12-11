@@ -105,6 +105,40 @@ class PcGpu {
 }
 
 typedef PcAppGrid = ({int rows, int columns, String revision});
+typedef PcShortcut = ({String id, String name, String icon});
+typedef PcGridProfile = ({String id, String name});
+
+List<PcGridProfile> _parsePcProfiles(Object? value) {
+  if (value is! List) return const [];
+  return List.unmodifiable([
+    for (final entry in value)
+      if (entry case {'id': final String id, 'name': final String name}
+          when id.isNotEmpty && name.trim().isNotEmpty)
+        (id: id, name: name),
+  ]);
+}
+
+List<PcShortcut>? parsePcShortcuts(Object? value) {
+  if (value is! List || value.length > 15) return null;
+  final shortcuts = <PcShortcut>[];
+  final ids = <String>{};
+  for (final item in value) {
+    if (item is! Map) return null;
+    final id = item['id'];
+    final name = item['name'];
+    final icon = item['icon'];
+    if (id is! String ||
+        id.isEmpty ||
+        !ids.add(id) ||
+        name is! String ||
+        name.trim().isEmpty ||
+        icon is! String) {
+      return null;
+    }
+    shortcuts.add((id: id, name: name, icon: icon));
+  }
+  return List.unmodifiable(shortcuts);
+}
 
 /// Snapshot pushed by the agent on the `telemetry` event.
 class PcTelemetry {
@@ -124,6 +158,9 @@ class PcTelemetry {
     required this.charging,
     required this.receivedAt,
     this.appGrid,
+    this.shortcuts,
+    this.profiles = const [],
+    this.activeProfileId,
   });
 
   final String machine;
@@ -141,6 +178,9 @@ class PcTelemetry {
   final bool charging;
   final DateTime receivedAt;
   final PcAppGrid? appGrid;
+  final List<PcShortcut>? shortcuts;
+  final List<PcGridProfile> profiles;
+  final String? activeProfileId;
 
   int get memoryAvailableBytes =>
       (memoryTotalBytes - memoryUsedBytes).clamp(0, memoryTotalBytes);
@@ -196,6 +236,9 @@ class PcTelemetry {
               !revision.contains('|')
           ? (rows: rows, columns: columns, revision: revision)
           : null,
+      shortcuts: parsePcShortcuts(json['shortcuts']),
+      profiles: _parsePcProfiles(json['profiles']),
+      activeProfileId: json['activeProfileId']?.toString(),
     );
   }
 }
@@ -495,6 +538,12 @@ class PcService extends ChangeNotifier {
 
   Future<bool> launch(String path) =>
       sendAction('action.launch', payload: {'path': path});
+
+  Future<bool> launchShortcut(String id) =>
+      sendAction('action.shortcut', payload: {'id': id});
+
+  Future<bool> selectGridProfile(String id) =>
+      sendAction('action.profile', payload: {'id': id});
 
   Future<bool> lockPc() => sendAction('action.lock');
 

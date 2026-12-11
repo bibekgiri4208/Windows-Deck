@@ -14,7 +14,11 @@ Map<String, String> _mockStorage() {
     final arguments = call.arguments as Map<Object?, Object?>;
     final key = arguments['key'] as String;
     if (call.method == 'getString') return values[key];
-    values[key] = arguments['value'] as String;
+    if (call.method == 'remove') {
+      values.remove(key);
+    } else {
+      values[key] = arguments['value'] as String;
+    }
     return null;
   });
   addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -25,6 +29,23 @@ Finder _layoutOption(String label) => find.ancestor(
   of: find.text(label),
   matching: find.byWidgetPredicate((widget) => widget is CheckedPopupMenuItem),
 );
+
+class _ShortcutTestService extends PcService {
+  final launchedIds = <String>[];
+  final selectedProfiles = <String>[];
+
+  @override
+  Future<bool> launchShortcut(String id) async {
+    launchedIds.add(id);
+    return true;
+  }
+
+  @override
+  Future<bool> selectGridProfile(String id) async {
+    selectedProfiles.add(id);
+    return true;
+  }
+}
 
 void main() {
   testWidgets('home screen shows the profile bar and deck apps', (
@@ -234,6 +255,101 @@ void main() {
       await tester.pumpAndSettle();
       expect(emptySlots, findsNWidgets(7));
       expect(values['grid.layout'], '3x5|second');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('synced shortcuts page in grid order and launch by ID', (
+    tester,
+  ) async {
+    final values = _mockStorage();
+    final service = _ShortcutTestService();
+    addTearDown(service.dispose);
+    final screen = MaterialApp(home: HomeScreen(pcService: service));
+    await tester.pumpWidget(screen);
+    await tester.pumpAndSettle();
+
+    service.debugApplyTelemetry(
+      PcTelemetry.fromJson({
+        'shortcuts': [
+          {'id': 'web-youtube', 'name': 'YouTube', 'icon': 'youtube'},
+          for (var i = 1; i <= 8; i++)
+            {'id': 'app-$i', 'name': 'Windows App $i', 'icon': 'app'},
+        ],
+      }),
+    );
+    await tester.pumpAndSettle();
+    expect(values['grid.shortcuts'], contains('web-youtube'));
+    expect(find.text('YouTube'), findsOneWidget);
+    expect(find.text('Windows App 8'), findsNothing);
+
+    await tester.tap(find.text('YouTube'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Next grid page'));
+    await tester.pumpAndSettle();
+    expect(find.text('YouTube'), findsNothing);
+    await tester.tap(find.text('Windows App 8'));
+    await tester.pumpAndSettle();
+    expect(service.launchedIds, ['web-youtube', 'app-8']);
+
+    await service.disconnect();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(screen);
+    await tester.pumpAndSettle();
+    expect(find.text('YouTube'), findsOneWidget);
+    await tester.tap(find.text('YouTube'));
+    await tester.pumpAndSettle();
+    expect(service.launchedIds, hasLength(2));
+    expect(find.text('Find my PC'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'grid menu switches named profiles and receives their own grids',
+    (tester) async {
+      _mockStorage();
+      final service = _ShortcutTestService();
+      addTearDown(service.dispose);
+      await tester.pumpWidget(
+        MaterialApp(home: HomeScreen(pcService: service)),
+      );
+      await tester.pumpAndSettle();
+
+      void profile(String id, String name, int rows, int columns) {
+        service.debugApplyTelemetry(
+          PcTelemetry.fromJson({
+            'activeProfileId': id,
+            'profiles': [
+              {'id': 'work', 'name': 'Work'},
+              {'id': 'play', 'name': 'Play'},
+            ],
+            'appGrid': {'rows': rows, 'columns': columns, 'revision': id},
+            'shortcuts': [
+              {'id': id, 'name': name, 'icon': 'app'},
+            ],
+          }),
+        );
+      }
+
+      profile('work', 'VS Code', 2, 4);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('App grid layout'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<CheckedPopupMenuItem>(_layoutOption('Work')).checked,
+        isTrue,
+      );
+      await tester.tap(_layoutOption('Play'));
+      await tester.pumpAndSettle();
+      expect(service.selectedProfiles, ['play']);
+
+      profile('play', 'Steam', 3, 5);
+      await tester.pumpAndSettle();
+      expect(find.text('Steam'), findsOneWidget);
+      expect(find.text('VS Code'), findsNothing);
+      expect(find.byKey(const ValueKey('empty-app-slot')), findsNWidgets(14));
 
       await tester.pumpWidget(const SizedBox.shrink());
     },

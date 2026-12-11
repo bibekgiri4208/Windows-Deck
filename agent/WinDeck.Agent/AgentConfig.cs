@@ -11,11 +11,21 @@ internal sealed record AppGridLayout(int Rows, int Columns, Guid Revision)
         [(2, 4), (2, 5), (3, 4), (3, 5)];
 }
 
+internal sealed record DeckProfile(string Id, string Name, AppGridLayout? Layout, DeckShortcut[]? Shortcuts)
+{
+    public override string ToString() => Name;
+}
+
+internal sealed record DeckState(DeckProfile Active, IReadOnlyList<DeckProfile> Profiles);
+internal sealed record DeckProfileSummary(string Id, string Name);
+
 /// <summary>
 /// Persistent agent settings. Lives in %APPDATA%\WinDeck\agent.json.
 /// </summary>
 internal sealed class AgentConfig
 {
+    internal const int MaxShortcuts = 15;
+    internal const int MaxProfiles = 12;
     private static readonly string Folder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "WinDeck");
@@ -30,6 +40,7 @@ internal sealed class AgentConfig
     };
 
     private readonly object _gate = new();
+    private string _storagePath = FilePath;
 
     public int Port { get; set; } = 47800;
 
@@ -46,36 +57,122 @@ internal sealed class AgentConfig
     [JsonInclude]
     public AppGridLayout? AppGrid { get; private set; }
 
+    [JsonInclude]
+    public DeckShortcut[]? Shortcuts { get; private set; }
+
+    [JsonInclude]
+    public DeckProfile[]? Profiles { get; private set; }
+
+    [JsonInclude]
+    public string? ActiveProfileId { get; private set; }
+
     public bool IsPaired => !string.IsNullOrWhiteSpace(AuthToken);
 
-    public AppGridLayout? GetAppGrid()
+    public DeckState GetDeck()
     {
         lock (_gate)
         {
-            return AppGrid;
+            return GetDeckLocked();
         }
     }
 
-    public void SetAppGrid(int rows, int columns)
+    private DeckState GetDeckLocked()
     {
-        if (!AppGridLayout.Presets.Contains((rows, columns)))
+        DeckProfile[] profiles = Profiles is { Length: > 0 }
+            ? Profiles
+            : [new DeckProfile("default", "Default", AppGrid, Shortcuts)];
+        return new DeckState(profiles.FirstOrDefault(profile => profile.Id == ActiveProfileId) ?? profiles[0], profiles);
+    }
+
+    public DeckProfile SaveProfile(DeckProfile profile, bool activate)
+    {
+        if (string.IsNullOrWhiteSpace(profile.Name) || profile.Name.Length > 32)
         {
-            throw new ArgumentException("Unsupported app grid layout.");
+            throw new ArgumentException("Enter a profile name of 1–32 characters.");
+        }
+        if (profile.Shortcuts is { Length: > MaxShortcuts } ||
+            profile.Layout is { } layout && !AppGridLayout.Presets.Contains((layout.Rows, layout.Columns)))
+        {
+            throw new ArgumentException("This profile has an unsupported grid or shortcut count.");
         }
 
         lock (_gate)
         {
-            var previous = AppGrid;
-            AppGrid = new AppGridLayout(rows, columns, Guid.NewGuid());
-            try
+            var deck = GetDeckLocked();
+            var profiles = deck.Profiles.ToList();
+            if (profiles.Any(item => item.Id != profile.Id &&
+                item.Name.Equals(profile.Name, StringComparison.CurrentCultureIgnoreCase)))
             {
-                SaveLocked();
+                throw new ArgumentException("A profile with that name already exists.");
             }
-            catch
+            var index = profiles.FindIndex(item => item.Id == profile.Id);
+            if (index < 0)
             {
-                AppGrid = previous;
-                throw;
+                if (profiles.Count >= MaxProfiles)
+                {
+                    throw new ArgumentException($"You can save up to {MaxProfiles} profiles.");
+                }
+                profiles.Add(profile);
             }
+            else
+            {
+                profiles[index] = profile;
+            }
+            SaveProfilesLocked(profiles.ToArray(), activate ? profile.Id : deck.Active.Id);
+            return profile;
+        }
+    }
+
+    public void ActivateProfile(string id)
+    {
+        lock (_gate)
+        {
+            var deck = GetDeckLocked();
+            var profile = deck.Profiles.FirstOrDefault(item => item.Id == id)
+                ?? throw new InvalidOperationException("This grid profile no longer exists.");
+            if (profile.Id == deck.Active.Id) return;
+
+            // An untouched migrated profile did not have a PC-saved layout.
+            // Give it a concrete default when it is activated from another profile.
+            var profiles = deck.Profiles.Select(item => item.Id == id && item.Layout is null
+                ? item with { Layout = new AppGridLayout(2, 4, Guid.NewGuid()) }
+                : item).ToArray();
+            SaveProfilesLocked(profiles, id);
+        }
+    }
+
+    public void DeleteProfile(string id)
+    {
+        lock (_gate)
+        {
+            var deck = GetDeckLocked();
+            var profiles = deck.Profiles.Where(item => item.Id != id).ToArray();
+            if (profiles.Length == 0)
+            {
+                throw new InvalidOperationException("Keep at least one grid profile.");
+            }
+            var active = deck.Active.Id == id ? profiles[0] : deck.Active;
+            if (active.Id != deck.Active.Id && active.Layout is null)
+            {
+                profiles[0] = active with { Layout = new AppGridLayout(2, 4, Guid.NewGuid()) };
+            }
+            SaveProfilesLocked(profiles, active.Id);
+        }
+    }
+
+    private void SaveProfilesLocked(DeckProfile[] profiles, string activeId)
+    {
+        var previous = (Profiles, ActiveProfileId);
+        Profiles = profiles;
+        ActiveProfileId = activeId;
+        try
+        {
+            SaveLocked();
+        }
+        catch
+        {
+            (Profiles, ActiveProfileId) = previous;
+            throw;
         }
     }
 
@@ -87,17 +184,17 @@ internal sealed class AgentConfig
         }
     }
 
-    public static AgentConfig Load()
+    public static AgentConfig Load(string? storagePath = null)
     {
-        Directory.CreateDirectory(Folder);
-
+        var path = Path.GetFullPath(storagePath ?? FilePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         AgentConfig config;
-        if (File.Exists(FilePath))
+        if (File.Exists(path))
         {
             try
             {
                 config = JsonSerializer.Deserialize<AgentConfig>(
-                    File.ReadAllText(FilePath),
+                    File.ReadAllText(path),
                     JsonOptions) ?? new AgentConfig();
             }
             catch (JsonException)
@@ -109,6 +206,7 @@ internal sealed class AgentConfig
         {
             config = new AgentConfig();
         }
+        config._storagePath = path;
 
         if (string.IsNullOrWhiteSpace(config.DisplayName))
         {
@@ -215,10 +313,10 @@ internal sealed class AgentConfig
 
     private void SaveLocked()
     {
-        Directory.CreateDirectory(Folder);
-        var tempPath = FilePath + ".tmp";
+        Directory.CreateDirectory(Path.GetDirectoryName(_storagePath)!);
+        var tempPath = _storagePath + ".tmp";
         File.WriteAllText(tempPath, JsonSerializer.Serialize(this, JsonOptions));
-        File.Move(tempPath, FilePath, overwrite: true);
+        File.Move(tempPath, _storagePath, overwrite: true);
     }
 
     private static string CreatePin()

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace WinDeck.Agent;
 
 internal static class AgentTheme
@@ -27,4 +29,14 @@ internal static class AgentTheme
     public static readonly Font SmallStrong = new("Segoe UI Semibold", 9f);
     public static readonly Font Pin = new("Consolas", 28f, FontStyle.Bold);
     public static readonly Font Mono = new("Consolas", 11f);
+
+    public static (string Symbol, Color Color) ShortcutIcon(DeckShortcut shortcut) => shortcut.Icon switch
+    {
+        "youtube" => ("▶", Color.LightCoral),
+        "gmail" => ("✉", Color.LightCoral),
+        "gemini" => ("✦", AccentSoft),
+        "chrome" => ("●", Green),
+        "explorer" => ("▰", Amber),
+        _ => (StringInfo.GetNextTextElement(shortcut.Name).ToUpperInvariant(), AccentSoft),
+    };
 }

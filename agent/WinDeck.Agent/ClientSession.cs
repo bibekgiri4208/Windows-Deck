@@ -211,7 +211,8 @@ internal sealed class ClientSession : IAsyncDisposable
             var payload = ActionDispatcher.Invoke(
                 message.Action,
                 message.Payload,
-                _telemetry);
+                _telemetry,
+                _config);
 
             await SendAsync(
                 new
@@ -298,7 +299,7 @@ internal sealed class ClientSession : IAsyncDisposable
                     {
                         type = "event",
                         @event = "telemetry",
-                        payload = _telemetry.Snapshot(_config.GetAppGrid()),
+                        payload = _telemetry.Snapshot(_config.GetDeck()),
                     },
                     token);
             }
