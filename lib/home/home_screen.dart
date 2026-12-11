@@ -15,7 +15,7 @@ import 'pc_panel.dart';
 const Color _accentBlue = Color(0xFF2F86FF);
 const Color _accentBlueDeep = Color(0xFF125DF4);
 
-const double _profileButtonWidth = 40;
+const double _profileButtonWidth = 44;
 const double _profileButtonHeight = 38;
 const double _profileButtonGap = 4;
 const Duration _profileSlideDuration = Duration(milliseconds: 320);
@@ -389,11 +389,7 @@ class _HomeScreenState extends State<HomeScreen>
                 final width = constraints.maxWidth;
                 final height = constraints.maxHeight;
 
-                final horizontalPadding = width >= 1400
-                    ? 48.0
-                    : width >= 800
-                    ? 32.0
-                    : 20.0;
+                final horizontalPadding = (width * 0.035).clamp(0.0, 48.0);
                 final productivity = _selectedProfile == _productivityProfile;
                 final appCount =
                     _shortcutTiles?.length ?? _productivityApps.length;
@@ -428,8 +424,12 @@ class _HomeScreenState extends State<HomeScreen>
                 final contentInset = (width - gridWidth) / 2;
                 // Height reserved so the app grid never sits under the floating
                 // profile bar.
-                const topBarClearance = 84.0;
-                final bottomClearance = showPager ? 52.0 : 24.0;
+                final compactHeight = height < 300;
+                final topBarClearance = compactHeight ? 64.0 : 84.0;
+                final bottomClearance = showPager
+                    ? 48.0
+                    : (compactHeight ? 12.0 : 24.0);
+                final showClock = gridWidth >= 470;
 
                 final cardWidth = (gridWidth - gap * (columns - 1)) / columns;
                 final availableHeight = math.max(
@@ -559,45 +559,52 @@ class _HomeScreenState extends State<HomeScreen>
                         bottom: 4,
                         left: contentInset,
                         right: contentInset,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            IconButton(
-                              tooltip: 'Previous grid page',
-                              onPressed: page == 0
-                                  ? null
-                                  : () => setState(
-                                      () => _shortcutPage = page - 1,
-                                    ),
-                              icon: const Icon(Icons.chevron_left_rounded),
-                            ),
-                            Text(
-                              '${page + 1} / $pageCount',
-                              style: const TextStyle(
-                                color: Color(0xFFB7C1CF),
-                                fontSize: 12,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Previous grid page',
+                                onPressed: page == 0
+                                    ? null
+                                    : () => setState(
+                                        () => _shortcutPage = page - 1,
+                                      ),
+                                icon: const Icon(Icons.chevron_left_rounded),
                               ),
-                            ),
-                            IconButton(
-                              tooltip: 'Next grid page',
-                              onPressed: page + 1 == pageCount
-                                  ? null
-                                  : () => setState(
-                                      () => _shortcutPage = page + 1,
-                                    ),
-                              icon: const Icon(Icons.chevron_right_rounded),
-                            ),
-                          ],
+                              MediaQuery.withClampedTextScaling(
+                                maxScaleFactor: 1.5,
+                                child: Text(
+                                  '${page + 1} / $pageCount',
+                                  style: const TextStyle(
+                                    color: Color(0xFFB7C1CF),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Next grid page',
+                                onPressed: page + 1 == pageCount
+                                    ? null
+                                    : () => setState(
+                                        () => _shortcutPage = page + 1,
+                                      ),
+                                icon: const Icon(Icons.chevron_right_rounded),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     Positioned(
-                      top: 14,
+                      top: compactHeight ? 8 : 14,
                       left: contentInset,
                       right: contentInset,
-                      child: IntrinsicHeight(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          if (showClock)
                             Expanded(
                               child: Align(
                                 alignment: Alignment.centerLeft,
@@ -607,27 +614,25 @@ class _HomeScreenState extends State<HomeScreen>
                                 ),
                               ),
                             ),
-                            ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: math.min(
-                                  gridWidth,
-                                  math.max(180, gridWidth - 110),
-                                ),
-                              ),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: _ProfileBar(
-                                  selectedIndex: _selectedProfile,
-                                  onSelected: _selectProfile,
-                                  onPcProfileSelected: _selectPcProfile,
-                                  pcService: _pcService,
-                                  onPcTap: _openPcPanel,
-                                ),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: showClock ? gridWidth - 106 : gridWidth,
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: _ProfileBar(
+                                selectedIndex: _selectedProfile,
+                                onSelected: _selectProfile,
+                                onPcProfileSelected: _selectPcProfile,
+                                showBattery: gridWidth >= 380,
+                                compact: gridWidth < 350,
+                                pcService: _pcService,
+                                onPcTap: _openPcPanel,
                               ),
                             ),
-                            const Expanded(child: SizedBox()),
-                          ],
-                        ),
+                          ),
+                          if (showClock) const Expanded(child: SizedBox()),
+                        ],
                       ),
                     ),
                     if (_pcPanelOpen)
@@ -757,68 +762,53 @@ class _SystemView extends StatelessWidget {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final height = constraints.maxHeight;
-        final gap = width >= 820 ? 18.0 : 12.0;
-        final wide = width >= 540 && height >= 240;
+        final gap = (width * 0.024).clamp(6.0, 18.0);
+        final wide = width >= 540 && height >= 120;
 
         if (!wide) {
-          final memHeight = math.min(116.0, math.max(104.0, height * 0.3));
-          final columnWidth = (width - gap) / 2;
-          final topCardHeight = columnWidth;
-          final memY = topCardHeight + gap;
+          final columns = width < 236 ? 1 : 2;
+          final columnWidth = (width - gap * (columns - 1)) / columns;
+          final topCardHeight = (columnWidth * 0.85).clamp(120.0, 196.0);
+          const memHeight = 108.0;
+          final rows = [
+            [cpuCard, gpuCard],
+            [memoryCard, uptimeCard],
+          ];
           final count = math.max(1, drives.length);
           final driveHeight =
               34.0 + count * _driveRowHeight + (count - 1) * _driveRowGap;
+
+          var y = 0.0;
+          final cards = <Widget>[];
+          for (var group = 0; group < rows.length; group++) {
+            final groupHeight = group == 0 ? topCardHeight : memHeight;
+            for (var index = 0; index < rows[group].length; index += columns) {
+              cards.add(
+                Row(
+                  children: [
+                    for (var col = 0; col < columns; col++) ...[
+                      if (col > 0) SizedBox(width: gap),
+                      entrance(
+                        rows[group][index + col](columnWidth, groupHeight),
+                        col * (columnWidth + gap),
+                        y,
+                        columnWidth,
+                        groupHeight,
+                      ),
+                    ],
+                  ],
+                ),
+              );
+              cards.add(SizedBox(height: gap));
+              y += groupHeight + gap;
+            }
+          }
 
           return SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(
-                  height: topCardHeight,
-                  child: Row(
-                    children: [
-                      entrance(
-                        cpuCard(columnWidth, topCardHeight),
-                        0,
-                        0,
-                        columnWidth,
-                        topCardHeight,
-                      ),
-                      SizedBox(width: gap),
-                      entrance(
-                        gpuCard(columnWidth, topCardHeight),
-                        columnWidth + gap,
-                        0,
-                        columnWidth,
-                        topCardHeight,
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(height: gap),
-                SizedBox(
-                  height: memHeight,
-                  child: Row(
-                    children: [
-                      entrance(
-                        memoryCard(columnWidth, memHeight),
-                        0,
-                        memY,
-                        columnWidth,
-                        memHeight,
-                      ),
-                      SizedBox(width: gap),
-                      entrance(
-                        uptimeCard(columnWidth, memHeight),
-                        columnWidth + gap,
-                        memY,
-                        columnWidth,
-                        memHeight,
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(height: gap),
+                ...cards,
                 entrance(
                   _DriveListPanel(
                     drives: drives,
@@ -826,7 +816,7 @@ class _SystemView extends StatelessWidget {
                     onTap: onConnect,
                   ),
                   0,
-                  memY + memHeight + gap,
+                  y,
                   width,
                   driveHeight,
                 ),
@@ -837,8 +827,8 @@ class _SystemView extends StatelessWidget {
 
         final driveWidth = ((width - gap) * 0.38).clamp(190.0, 420.0);
         final leftWidth = width - gap - driveWidth;
-        final memHeight = (height * 0.27).clamp(104.0, 152.0);
-        final topHeight = math.max(100.0, height - gap - memHeight);
+        final memHeight = (height * 0.27).clamp(96.0, 152.0);
+        final topHeight = math.max(116.0, height - gap - memHeight);
         // CPU/GPU share the same two columns as memory/uptime so every vertical
         // grid line matches across both rows.
         final columnWidth = (leftWidth - gap) / 2;
@@ -849,54 +839,57 @@ class _SystemView extends StatelessWidget {
           children: [
             SizedBox(
               width: leftWidth,
-              child: Column(
-                children: [
-                  SizedBox(
-                    height: topHeight,
-                    child: Row(
-                      children: [
-                        entrance(
-                          cpuCard(columnWidth, topHeight),
-                          0,
-                          0,
-                          columnWidth,
-                          topHeight,
-                        ),
-                        SizedBox(width: gap),
-                        entrance(
-                          gpuCard(columnWidth, topHeight),
-                          columnWidth + gap,
-                          0,
-                          columnWidth,
-                          topHeight,
-                        ),
-                      ],
+              height: height,
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: topHeight,
+                      child: Row(
+                        children: [
+                          entrance(
+                            cpuCard(columnWidth, topHeight),
+                            0,
+                            0,
+                            columnWidth,
+                            topHeight,
+                          ),
+                          SizedBox(width: gap),
+                          entrance(
+                            gpuCard(columnWidth, topHeight),
+                            columnWidth + gap,
+                            0,
+                            columnWidth,
+                            topHeight,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  SizedBox(height: gap),
-                  SizedBox(
-                    height: memHeight,
-                    child: Row(
-                      children: [
-                        entrance(
-                          memoryCard(columnWidth, memHeight),
-                          0,
-                          memY,
-                          columnWidth,
-                          memHeight,
-                        ),
-                        SizedBox(width: gap),
-                        entrance(
-                          uptimeCard(columnWidth, memHeight),
-                          columnWidth + gap,
-                          memY,
-                          columnWidth,
-                          memHeight,
-                        ),
-                      ],
+                    SizedBox(height: gap),
+                    SizedBox(
+                      height: memHeight,
+                      child: Row(
+                        children: [
+                          entrance(
+                            memoryCard(columnWidth, memHeight),
+                            0,
+                            memY,
+                            columnWidth,
+                            memHeight,
+                          ),
+                          SizedBox(width: gap),
+                          entrance(
+                            uptimeCard(columnWidth, memHeight),
+                            columnWidth + gap,
+                            memY,
+                            columnWidth,
+                            memHeight,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             SizedBox(width: gap),
@@ -1279,6 +1272,8 @@ class _ProfileBar extends StatelessWidget {
     required this.selectedIndex,
     required this.onSelected,
     required this.onPcProfileSelected,
+    required this.showBattery,
+    required this.compact,
     required this.pcService,
     required this.onPcTap,
   });
@@ -1286,13 +1281,15 @@ class _ProfileBar extends StatelessWidget {
   final int selectedIndex;
   final _ProfileSelected onSelected;
   final void Function(PcGridProfile, Offset) onPcProfileSelected;
+  final bool showBattery;
+  final bool compact;
   final PcService pcService;
   final VoidCallback onPcTap;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 8, vertical: 6),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
@@ -1345,17 +1342,23 @@ class _ProfileBar extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 10),
+          SizedBox(width: compact ? 4 : 10),
           AnimatedBuilder(
             animation: pcService,
             builder: (context, _) {
               return Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const _BatteryPill(),
-                  const SizedBox(width: 8),
+                  if (showBattery) ...[
+                    MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: 1.25,
+                      child: const _BatteryPill(),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   _PcConnectButton(
                     state: pcService.state,
+                    compact: compact,
                     pcName: pcService.device?.name,
                     onTap: onPcTap,
                     onDisconnect: pcService.disconnect,
@@ -1364,7 +1367,7 @@ class _ProfileBar extends StatelessWidget {
               );
             },
           ),
-          const SizedBox(width: 4),
+          SizedBox(width: compact ? 0 : 4),
           Builder(
             builder: (context) {
               return PopupMenuButton<PcGridProfile>(
@@ -1549,12 +1552,14 @@ class _ProfileButtonState extends State<_ProfileButton> {
 class _PcConnectButton extends StatelessWidget {
   const _PcConnectButton({
     required this.state,
+    required this.compact,
     required this.pcName,
     required this.onTap,
     required this.onDisconnect,
   });
 
   final PcConnectionState state;
+  final bool compact;
   final String? pcName;
   final VoidCallback onTap;
   final VoidCallback onDisconnect;
@@ -1583,7 +1588,7 @@ class _PcConnectButton extends StatelessWidget {
     final badge = AnimatedContainer(
       duration: const Duration(milliseconds: 260),
       curve: Curves.easeOut,
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 9, vertical: 7),
       decoration: BoxDecoration(
         color: connected
             ? green.withValues(alpha: 0.12)
@@ -1619,7 +1624,7 @@ class _PcConnectButton extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           SizedBox(
-            width: 66,
+            width: compact ? 57 : 66,
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 180),
               child: FittedBox(

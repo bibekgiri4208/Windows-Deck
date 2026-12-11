@@ -5,8 +5,9 @@ namespace WinDeck.Agent;
 internal sealed partial class AgentForm
 {
     private static readonly DeckShortcut[] BuiltInPreview =
-        new[] { "Chrome", "GitHub", "VS Code", "ChatGPT", "Gemini", "Unity Hub", "File Explorer", "Claude" }
-            .Select(name => new DeckShortcut("", name, "", "", name == "Chrome" ? "chrome" : "app"))
+        new[] { ("Chrome", "chrome"), ("GitHub", "github"), ("VS Code", "vscode"), ("ChatGPT", "chatgpt"),
+                ("Gemini", "gemini"), ("Unity Hub", "unity"), ("File Explorer", "explorer"), ("Claude", "claude") }
+            .Select(item => new DeckShortcut("", item.Item1, "", "", item.Item2))
             .ToArray();
 
     private readonly Button _profilePicker = ActionButton("");
@@ -18,10 +19,9 @@ internal sealed partial class AgentForm
     private readonly TextBox _search = new()
     {
         AccessibleName = "Search shortcuts",
-        PlaceholderText = "Search shortcuts",
         BackColor = AgentTheme.SurfaceRaised,
         ForeColor = AgentTheme.TextPrimary,
-        BorderStyle = BorderStyle.FixedSingle,
+        BorderStyle = BorderStyle.None,
     };
     private readonly Button _refreshApps = ActionButton("Refresh");
     private readonly Button _add = ActionButton("Add to grid");
@@ -32,7 +32,7 @@ internal sealed partial class AgentForm
     private readonly Button _nextPage = ActionButton("›");
     private readonly Label _pageNumber = Caption("", new Rectangle(0, 0, 42, 28), AgentTheme.Small);
     private readonly Label _previewStatus = Caption("", new Rectangle(0, 0, 480, 28), AgentTheme.Small);
-    private readonly Label _editorStatus = Caption("", new Rectangle(212, 492, ContentWidth - 178, 40), AgentTheme.Small);
+    private readonly Label _editorStatus = Caption("", new Rectangle(16, 8, ContentWidth - 200, 40), AgentTheme.Small);
     private readonly GridPreview _preview = new();
 
     private IReadOnlyList<DeckShortcut>? _installedApps;
@@ -50,30 +50,45 @@ internal sealed partial class AgentForm
     {
         _editorPage.Controls.AddRange(
         [
-            Caption("Deck editor", new Rectangle(PagePadding, 22, ContentWidth, 45), AgentTheme.Display, AgentTheme.TextPrimary),
-            Caption("Drag a shortcut onto the preview, or select it and choose Add to grid.", new Rectangle(PagePadding, 69, ContentWidth, 28)),
+            Caption("Deck editor", new Rectangle(PagePadding, 22, ContentWidth, 48), AgentTheme.Display, AgentTheme.TextPrimary),
+            Caption("Build a profile for your phone. Drag shortcuts into the preview to place them.", new Rectangle(PagePadding, 70, ContentWidth, 28)),
         ]);
 
-        _profilePicker.Bounds = new Rectangle(PagePadding, 110, 204, 34);
+        var toolbar = new DeckSurface
+        {
+            Bounds = new Rectangle(PagePadding, 108, ContentWidth, 66),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+        };
+        _profilePicker.Bounds = new Rectangle(14, 25, 196, 32);
         _profilePicker.TextAlign = ContentAlignment.MiddleLeft;
         _profilePicker.UseMnemonic = false;
+        _profilePicker.BackColor = AgentTheme.SurfaceHover;
         _profilePicker.Padding = new Padding(8, 0, 0, 0);
         _profilePicker.Click += (_, _) => ShowEditorChoices(_profilePicker, _config.GetDeck().Profiles,
             profile => profile.Name, profile => profile.Id == _editingProfile?.Id, ChangeEditorProfile);
-        _newProfile.Bounds = new Rectangle(250, 110, 65, 34);
+        _newProfile.Bounds = new Rectangle(220, 25, 62, 32);
         _newProfile.Click += (_, _) => CreateProfile();
-        var rename = EditorButton("Rename", 323, 110, 76, RenameProfile);
-        _deleteProfile.Bounds = new Rectangle(407, 110, 65, 34);
+        var rename = EditorButton("Rename", 288, 25, 74, RenameProfile);
+        rename.Height = 32;
+        _deleteProfile.Bounds = new Rectangle(368, 25, 62, 32);
         _deleteProfile.Click += (_, _) => DeleteProfile();
-        _layoutPicker.Bounds = new Rectangle(PagePadding + ContentWidth - 96, 110, 96, 34);
+        _layoutPicker.Bounds = new Rectangle(ContentWidth - 112, 25, 98, 32);
+        _layoutPicker.BackColor = AgentTheme.SurfaceHover;
         _layoutPicker.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _layoutPicker.Click += (_, _) => ShowEditorChoices(_layoutPicker, AppGridLayout.Presets,
             size => $"{size.Rows} × {size.Columns}", size => size == _gridSize, ChangeGridSize);
         _tooltips.SetToolTip(_layoutPicker, "Rows × columns");
+        var dimensions = Caption("GRID SIZE", new Rectangle(ContentWidth - 111, 7, 98, 18), AgentTheme.SmallStrong);
+        dimensions.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        toolbar.Controls.AddRange(
+        [
+            Caption("GRID PROFILE", new Rectangle(16, 7, 190, 18), AgentTheme.SmallStrong),
+            _profilePicker, _newProfile, rename, _deleteProfile, dimensions, _layoutPicker,
+        ]);
 
         var body = new TableLayoutPanel
         {
-            Bounds = new Rectangle(PagePadding, 168, ContentWidth, 304),
+            Bounds = new Rectangle(PagePadding, 190, ContentWidth, 362),
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             ColumnCount = 2,
             RowCount = 1,
@@ -84,10 +99,17 @@ internal sealed partial class AgentForm
         body.Controls.Add(BuildShortcutLibrary(), 0, 0);
         body.Controls.Add(BuildPhonePreview(), 1, 0);
 
-        var apply = EditorButton("Apply to phone", PagePadding, 494, 160, ApplyProfile, primary: true);
+        var footer = new DeckSurface
+        {
+            Bounds = new Rectangle(PagePadding, 568, ContentWidth, 54),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+        };
+        var apply = EditorButton("Apply to phone", ContentWidth - 174, 8, 160, ApplyProfile, primary: true);
         apply.Height = 38;
+        apply.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _editorStatus.TextAlign = ContentAlignment.MiddleLeft;
-        _editorPage.Controls.AddRange([_profilePicker, _newProfile, rename, _deleteProfile, _layoutPicker, body, apply, _editorStatus]);
+        footer.Controls.AddRange([_editorStatus, apply]);
+        _editorPage.Controls.AddRange([toolbar, body, footer]);
 
         var active = _config.GetDeck().Active;
         LoadEditor(active);
@@ -95,10 +117,11 @@ internal sealed partial class AgentForm
 
     private Panel BuildShortcutLibrary()
     {
-        var library = new Panel { Dock = DockStyle.Fill, Size = new Size(246, 304), Margin = new Padding(0, 0, 12, 0) };
+        const int width = 246;
+        var library = new DeckSurface { Dock = DockStyle.Fill, Size = new Size(width, 362), Margin = new Padding(0, 0, 8, 0) };
         var source = new TableLayoutPanel
         {
-            Bounds = new Rectangle(0, 0, 246, 32),
+            Bounds = new Rectangle(13, 46, width - 26, 32),
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             ColumnCount = 2,
             RowCount = 1,
@@ -116,10 +139,19 @@ internal sealed partial class AgentForm
         _startSource.Checked = true;
         _startSource.CheckedChanged += (_, _) => FilterLibrary();
 
-        _search.Bounds = new Rectangle(0, 42, 246, 26);
+        var searchFrame = new DeckSurface
+        {
+            Bounds = new Rectangle(13, 88, width - 26, 36),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+        };
+        var searchLabel = Caption("Search", new Rectangle(10, 9, 49, 22), AgentTheme.Small);
+        searchLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        searchLabel.Click += (_, _) => _search.Focus();
+        _search.Bounds = new Rectangle(61, 9, width - 97, 22);
         _search.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _search.TextChanged += (_, _) => FilterLibrary();
-        _available.Bounds = new Rectangle(0, 76, 246, 176);
+        searchFrame.Controls.AddRange([searchLabel, _search]);
+        _available.Bounds = new Rectangle(13, 135, width - 26, 168);
         _available.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _available.SelectedIndexChanged += (_, _) => UpdateEditorButtons();
         _available.DoubleClick += (_, _) => AddSelectedShortcut(_draft.Count);
@@ -129,24 +161,28 @@ internal sealed partial class AgentForm
         };
         _available.MouseMove += (_, e) => DragShortcut(e);
 
-        _add.Bounds = new Rectangle(0, 264, 92, 34);
+        _add.Bounds = new Rectangle(13, 315, 87, 34);
         _add.Click += (_, _) => AddSelectedShortcut(_draft.Count);
-        _refreshApps.Bounds = new Rectangle(178, 264, 68, 34);
+        _refreshApps.Bounds = new Rectangle(width - 77, 315, 64, 34);
         _refreshApps.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _refreshApps.Click += async (_, _) => await RefreshInstalledApps();
-        library.Controls.AddRange([source, _search, _available, _add, _refreshApps]);
+        library.Controls.AddRange(
+        [
+            Caption("Shortcut library", new Rectangle(14, 11, width - 28, 28), AgentTheme.Title, AgentTheme.TextPrimary),
+            source, searchFrame, _available, _add, _refreshApps,
+        ]);
         return library;
     }
 
     private Panel BuildPhonePreview()
     {
         const int width = 496;
-        var panel = new Panel { Dock = DockStyle.Fill, Size = new Size(width, 304), Margin = new Padding(8, 0, 0, 0) };
-        var title = Caption("Phone preview", new Rectangle(0, 1, 127, 28), AgentTheme.BodyStrong, AgentTheme.TextPrimary);
+        var panel = new DeckSurface { Dock = DockStyle.Fill, Size = new Size(width, 362), Margin = new Padding(8, 0, 0, 0) };
+        var title = Caption("Phone preview", new Rectangle(14, 11, 162, 28), AgentTheme.Title, AgentTheme.TextPrimary);
         title.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-        _previewStatus.Bounds = new Rectangle(132, 1, width - 132, 28);
+        _previewStatus.Bounds = new Rectangle(179, 11, width - 193, 28);
         _previewStatus.TextAlign = ContentAlignment.MiddleRight;
-        _preview.Bounds = new Rectangle(0, 34, width, 218);
+        _preview.Bounds = new Rectangle(13, 46, width - 26, 257);
         _preview.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _preview.SlotSelected += SelectSlot;
         _preview.SlotActivated += index =>
@@ -160,15 +196,15 @@ internal sealed partial class AgentForm
             if (item is not null) AddShortcut(item, index);
         };
 
-        _earlier.Bounds = new Rectangle(0, 264, 61, 34);
-        _later.Bounds = new Rectangle(67, 264, 55, 34);
-        _remove.Bounds = new Rectangle(128, 264, 68, 34);
+        _earlier.Bounds = new Rectangle(13, 315, 57, 34);
+        _later.Bounds = new Rectangle(76, 315, 51, 34);
+        _remove.Bounds = new Rectangle(133, 315, 65, 34);
         _earlier.Click += (_, _) => MoveShortcut(-1);
         _later.Click += (_, _) => MoveShortcut(1);
         _remove.Click += (_, _) => RemoveShortcut();
-        _previousPage.Bounds = new Rectangle(width - 103, 264, 30, 34);
-        _pageNumber.Bounds = new Rectangle(width - 73, 267, 43, 28);
-        _nextPage.Bounds = new Rectangle(width - 30, 264, 30, 34);
+        _previousPage.Bounds = new Rectangle(width - 116, 315, 30, 34);
+        _pageNumber.Bounds = new Rectangle(width - 86, 318, 43, 28);
+        _nextPage.Bounds = new Rectangle(width - 43, 315, 30, 34);
         _pageNumber.TextAlign = ContentAlignment.MiddleCenter;
         foreach (var control in new Control[] { _previousPage, _pageNumber, _nextPage })
         {
@@ -324,7 +360,7 @@ internal sealed partial class AgentForm
     {
         if (!_refreshApps.Enabled) return;
         _refreshApps.Enabled = false;
-        _refreshApps.Text = "Finding…";
+        _refreshApps.Text = "Scanning";
         try
         {
             var apps = await ShortcutCatalog.FindInstalledAppsAsync();

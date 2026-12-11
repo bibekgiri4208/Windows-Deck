@@ -47,6 +47,11 @@ class _ShortcutTestService extends PcService {
   }
 }
 
+class _PairingTestService extends PcService {
+  @override
+  PcConnectionState get state => PcConnectionState.pairing;
+}
+
 void main() {
   testWidgets('home screen shows the profile bar and deck apps', (
     tester,
@@ -431,19 +436,109 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('deck stays responsive on a narrow phone', (tester) async {
-    tester.view.physicalSize = const Size(480, 300);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
+  testWidgets('pairing stays editable when the keyboard leaves a short space', (
+    tester,
+  ) async {
+    _mockStorage();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 210);
+    tester.view.padding = const FakeViewPadding(left: 44, right: 32);
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
     addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-    await tester.pumpWidget(const WinDeckApp());
+    final service = _PairingTestService();
+    addTearDown(service.dispose);
+    await tester.pumpWidget(MaterialApp(home: HomeScreen(pcService: service)));
+    await tester.tap(find.byTooltip('PC connection'));
+    await tester.pumpAndSettle();
+    final pin = find.byType(TextField).first;
+    await tester.ensureVisible(pin);
+    await tester.showKeyboard(pin);
+    await tester.enterText(pin, '123');
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 156);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<EditableText>(find.byType(EditableText).first)
+          .focusNode
+          .hasFocus,
+      isTrue,
+    );
+    expect(pin.hitTestable(), findsOneWidget);
+    await tester.enterText(pin, '123456');
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('Productivity'), findsOneWidget);
-    expect(find.text('Chrome'), findsOneWidget);
+    expect(find.text('123456'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final (size, padding, scale) in const [
+    (Size(320, 568), FakeViewPadding(top: 24, bottom: 20), 2.5),
+    (Size(520, 190), FakeViewPadding(left: 42, right: 24, bottom: 12), 2.0),
+    (Size(844, 390), FakeViewPadding(left: 47, right: 47, bottom: 20), 1.3),
+    (Size(1024, 768), FakeViewPadding(top: 24, bottom: 20), 1.6),
+  ]) {
+    testWidgets('deck navigation fits ${size.width}×${size.height} at $scale', (
+      tester,
+    ) async {
+      _mockStorage();
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      tester.view.padding = padding;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      final service = PcService();
+      addTearDown(service.dispose);
+      await tester.pumpWidget(
+        MaterialApp(home: HomeScreen(pcService: service)),
+      );
+      service.debugApplyTelemetry(
+        PcTelemetry.fromJson({
+          'appGrid': {'rows': 3, 'columns': 5, 'revision': 'compact-check'},
+          'activeProfileId': 'daily',
+          'profiles': [
+            {'id': 'daily', 'name': 'Daily'},
+          ],
+          'shortcuts': [
+            for (var slot = 1; slot <= 15; slot++)
+              {'id': '$slot', 'name': 'Shortcut $slot', 'icon': 'app'},
+          ],
+        }),
+      );
+      await tester.pumpAndSettle();
+
+      final lastSlot = find.text('Shortcut 15');
+      await tester.ensureVisible(lastSlot);
+      await tester.pumpAndSettle();
+      expect(lastSlot.hitTestable(), findsOneWidget);
+
+      await tester.tap(find.byTooltip('App grid presets'));
+      await tester.pumpAndSettle();
+      await tester.tap(_presetOption('Daily'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Multimedia'));
+      await tester.pumpAndSettle();
+      expect(find.text('Previous').hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('System'));
+      await tester.pumpAndSettle();
+      final storage = find.text('STORAGE');
+      await tester.ensureVisible(storage);
+      await tester.pumpAndSettle();
+      expect(storage.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('tapping a profile selects it without hiding the apps', (
     tester,

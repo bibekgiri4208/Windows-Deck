@@ -11,7 +11,7 @@ internal sealed partial class AgentForm : Form
     private const int PagePadding = 34;
     private const int ContentWidth = PageWidth - 2 * PagePadding;
     private const int MinimumPageWidth = 620;
-    private const int WindowHeight = 548;
+    private const int WindowHeight = 634;
 
     private readonly AgentConfig _config;
     private readonly Panel _workspace = new() { AutoScroll = true, Dock = DockStyle.Fill, Margin = Padding.Empty };
@@ -94,7 +94,8 @@ internal sealed partial class AgentForm : Form
         var computer = Caption(_config.DisplayName, new Rectangle(55, 46, 118, 21), AgentTheme.Small);
         _tooltips.SetToolTip(computer, _config.DisplayName);
 
-        var nav = new Panel { Bounds = new Rectangle(10, 93, 168, 90) };
+        var section = Caption("WORKSPACE", new Rectangle(22, 91, 146, 24), AgentTheme.SmallStrong);
+        var nav = new Panel { Bounds = new Rectangle(10, 116, 168, 90) };
         var editorNav = Choice("Deck editor");
         editorNav.Bounds = new Rectangle(0, 0, 168, 40);
         _connectionNav.Bounds = new Rectangle(0, 46, 168, 40);
@@ -129,17 +130,16 @@ internal sealed partial class AgentForm : Form
         configFolder.Click += (_, _) => openConfigFolder();
         _serverStatus.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         _serverStatus.TextAlign = ContentAlignment.MiddleLeft;
-        sidebar.Controls.AddRange([logo, name, computer, nav, _serverStatus, configFolder]);
+        sidebar.Controls.AddRange([logo, name, computer, section, nav, _serverStatus, configFolder]);
         return sidebar;
     }
 
     private void BuildConnectionPage()
     {
-        var pairing = new Panel
+        var pairing = new DeckSurface
         {
             Bounds = new Rectangle(PagePadding, 187, ContentWidth, 139),
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-            BackColor = AgentTheme.SurfaceRaised,
         };
         pairing.Controls.AddRange(
         [
@@ -251,7 +251,7 @@ internal sealed partial class AgentForm : Form
         {
             Text = text,
             Font = AgentTheme.BodyStrong,
-            BackColor = primary ? AgentTheme.Accent : AgentTheme.SurfaceRaised,
+            BackColor = primary ? AgentTheme.Accent : AgentTheme.Surface,
             ForeColor = primary ? Color.White : AgentTheme.TextPrimary,
         };
         StyleButton(button,
@@ -262,13 +262,13 @@ internal sealed partial class AgentForm : Form
 
     private static RadioButton Choice(string text)
     {
-        var button = new RadioButton
+        var button = new DeckChoiceButton
         {
             Text = text,
             Appearance = Appearance.Button,
             TextAlign = ContentAlignment.MiddleCenter,
             Font = AgentTheme.BodyStrong,
-            BackColor = AgentTheme.SurfaceRaised,
+            BackColor = AgentTheme.Surface,
             ForeColor = AgentTheme.TextPrimary,
         };
         StyleButton(button, AgentTheme.SurfaceHover, AgentTheme.AccentSurface);

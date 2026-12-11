@@ -4,18 +4,104 @@ namespace WinDeck.Agent;
 
 internal sealed class DeckActionButton : Button
 {
-    protected override void OnPaint(PaintEventArgs e)
+    protected override void OnPaintBackground(PaintEventArgs e) => DeckPaint.ButtonBackground(e.Graphics, this);
+    protected override void OnPaint(PaintEventArgs e) => DeckPaint.Button(e.Graphics, this);
+}
+
+internal sealed class DeckChoiceButton : RadioButton
+{
+    protected override void OnPaintBackground(PaintEventArgs e) => DeckPaint.ButtonBackground(e.Graphics, this);
+    protected override void OnPaint(PaintEventArgs e) => DeckPaint.Button(e.Graphics, this);
+}
+
+internal sealed class DeckSurface : Panel
+{
+    public DeckSurface()
     {
-        if (Enabled)
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+        BackColor = Color.Transparent;
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        base.OnPaintBackground(e);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        DeckPaint.Fill(e.Graphics, ClientRectangle, AgentTheme.Divider, LogicalToDeviceUnits(15));
+        DeckPaint.Fill(e.Graphics, Rectangle.Inflate(ClientRectangle, -1, -1),
+            AgentTheme.SurfaceRaised, LogicalToDeviceUnits(14));
+    }
+}
+
+internal static class DeckPaint
+{
+    public static void Fill(Graphics graphics, Rectangle bounds, Color color, int radius)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        using var brush = new SolidBrush(color);
+        Fill(graphics, bounds, brush, radius);
+    }
+
+    public static void Fill(Graphics graphics, Rectangle bounds, Brush brush, int radius)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        using var path = new GraphicsPath();
+        var pixels = Math.Max(1, Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2));
+        path.AddRoundedRectangle(bounds, new Size(pixels, pixels));
+        graphics.FillPath(brush, path);
+    }
+
+    public static void Button(Graphics graphics, ButtonBase button)
+    {
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        var hover = button.Enabled && button.ClientRectangle.Contains(button.PointToClient(Control.MousePosition));
+        var selected = button is RadioButton { Checked: true };
+        var color = selected ? button.FlatAppearance.CheckedBackColor : button.BackColor;
+        if (hover)
         {
-            base.OnPaint(e);
-            return;
+            color = (Control.MouseButtons & MouseButtons.Left) != 0
+                ? button.FlatAppearance.MouseDownBackColor
+                : button.FlatAppearance.MouseOverBackColor;
         }
 
-        e.Graphics.Clear(BackColor);
-        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, AgentTheme.TextMuted,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        var bounds = button.ClientRectangle;
+        var radius = button.LogicalToDeviceUnits(8);
+        if (button.Focused && button.Enabled)
+        {
+            Fill(graphics, bounds, AgentTheme.AccentSoft, radius);
+            bounds.Inflate(-1, -1);
+        }
+        Fill(graphics, bounds, color, radius);
+        var textBounds = Rectangle.FromLTRB(
+            bounds.Left + button.Padding.Left + 3,
+            bounds.Top,
+            bounds.Right - button.Padding.Right - 3,
+            bounds.Bottom);
+        var alignment = button.TextAlign == ContentAlignment.MiddleLeft
+            ? TextFormatFlags.Left
+            : TextFormatFlags.HorizontalCenter;
+        var flags = alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+        if (!button.UseMnemonic) flags |= TextFormatFlags.NoPrefix;
+        TextRenderer.DrawText(graphics, button.Text, button.Font, textBounds,
+            button.Enabled ? button.ForeColor : AgentTheme.TextMuted, flags);
+    }
+
+    public static void ButtonBackground(Graphics graphics, ButtonBase button)
+    {
+        for (var parent = button.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent is DeckSurface)
+            {
+                graphics.Clear(AgentTheme.SurfaceRaised);
+                return;
+            }
+            if (parent.BackColor.A == 255)
+            {
+                graphics.Clear(parent.BackColor);
+                return;
+            }
+        }
+        graphics.Clear(AgentTheme.Surface);
     }
 }
 
@@ -65,12 +151,17 @@ internal sealed class ShortcutLibraryList : ListBox
 internal sealed class GridPreview : Control
 {
     internal const string ShortcutDragFormat = "WinDeck.Shortcut";
-    private static readonly Color PhoneBackground = Color.FromArgb(11, 13, 18);
-    private static readonly Color EmptyTile = Color.FromArgb(19, 22, 28);
+    private static readonly Color PhoneBackground = Color.Black;
+    private static readonly Color TileBorder = Color.FromArgb(42, 45, 50);
+    private static readonly Color TileTop = Color.FromArgb(31, 34, 38);
+    private static readonly Color TileBottom = Color.FromArgb(21, 23, 26);
+    private static readonly Color SelectedBorder = Color.FromArgb(47, 139, 255);
     private int _rows = 2;
     private int _columns = 4;
     private int _page;
     private int _selection;
+    private int _hoverSlot = -1;
+    private int _dropSlot = -1;
     private IReadOnlyList<DeckShortcut> _shortcuts = [];
 
     public event Action<int>? SlotSelected;
@@ -95,6 +186,8 @@ internal sealed class GridPreview : Control
         _shortcuts = shortcuts;
         _page = page;
         _selection = selection;
+        _hoverSlot = -1;
+        _dropSlot = -1;
         var selectedName = selection >= 0 && selection < shortcuts.Count ? shortcuts[selection].Name : "Empty slot";
         AccessibleName = $"Phone preview: {rows} rows and {columns} columns. {selectedName}. Use arrow keys to select a tile.";
         Invalidate();
@@ -105,46 +198,181 @@ internal sealed class GridPreview : Control
         var graphics = e.Graphics;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var phone = PhoneBounds();
-        if (phone.Width <= 0 || phone.Height <= 0) return;
-        Fill(graphics, phone, PhoneBackground, 14);
-        var bar = new Rectangle(phone.Left + phone.Width / 4, phone.Top + LogicalToDeviceUnits(11),
-            phone.Width / 2, LogicalToDeviceUnits(22));
-        Fill(graphics, bar, AgentTheme.SurfaceRaised, 8);
-        DrawText(graphics, "Productivity", AgentTheme.SmallStrong, bar, AgentTheme.AccentSoft);
+        if (phone.Width < 120 || phone.Height < 50) return;
+        var screen = Rectangle.Inflate(phone, -Scale(phone, 6), -Scale(phone, 6));
+        var shadow = phone;
+        shadow.Offset(0, Scale(phone, 7));
+        DeckPaint.Fill(graphics, shadow, Color.FromArgb(44, Color.Black), Scale(phone, 23));
+        Gradient(graphics, phone, Color.FromArgb(75, 90, 115), Color.FromArgb(30, 37, 50), Scale(phone, 23));
+        DeckPaint.Fill(graphics, Rectangle.Inflate(phone, -1, -1), Color.FromArgb(10, 13, 18), Scale(phone, 22));
+        DeckPaint.Fill(graphics, screen, PhoneBackground, Scale(phone, 17));
+        DrawToolbar(graphics, phone, screen);
 
+        using var labelFont = new Font("Segoe UI", Scale(phone, 10), FontStyle.Regular, GraphicsUnit.Pixel);
+        using var iconFont = new Font("Segoe UI Semibold", Scale(phone, 16), FontStyle.Regular, GraphicsUnit.Pixel);
+        var pageSize = _rows * _columns;
+        if (_shortcuts.Count > pageSize)
+        {
+            var pager = new Rectangle(screen.Left, phone.Bottom - Scale(phone, 18), screen.Width, Scale(phone, 11));
+            var pageCount = (_shortcuts.Count + pageSize - 1) / pageSize;
+            DrawText(graphics, $"‹   {_page + 1} / {pageCount}   ›", labelFont, pager, AgentTheme.TextSecondary);
+        }
         for (var slot = 0; slot < _rows * _columns; slot++)
         {
             var index = _page * _rows * _columns + slot;
             var bounds = SlotBounds(phone, slot);
             if (bounds.Width <= 0 || bounds.Height <= 0) continue;
             var shortcut = index < _shortcuts.Count ? _shortcuts[index] : null;
-            var selected = index == _selection;
-            Fill(graphics, bounds, selected ? AgentTheme.AccentSurface
-                : shortcut is null ? EmptyTile : AgentTheme.SurfaceRaised, 8);
+            var selected = index == _selection || index == _dropSlot;
+            var radius = Scale(phone, 12);
+            var border = selected ? SelectedBorder : index == _hoverSlot ? AgentTheme.SurfaceHover : TileBorder;
+            DeckPaint.Fill(graphics, bounds, border, radius);
+            var face = Rectangle.Inflate(bounds, -1, -1);
             if (shortcut is null)
             {
-                DrawText(graphics, "+", AgentTheme.Title, bounds, AgentTheme.TextMuted);
+                DeckPaint.Fill(graphics, face, selected ? AgentTheme.AccentSurface : Color.FromArgb(16, 18, 21),
+                    radius - 1);
+                DrawText(graphics, "+", iconFont, face, selected ? AgentTheme.AccentSoft : Color.FromArgb(95, 105, 119));
                 continue;
             }
 
-            var labelHeight = LogicalToDeviceUnits(16);
-            var label = new Rectangle(bounds.Left + 3, bounds.Bottom - labelHeight - LogicalToDeviceUnits(4),
-                bounds.Width - 6, labelHeight);
-            var icon = new Rectangle(bounds.Left, bounds.Top + LogicalToDeviceUnits(2), bounds.Width,
-                Math.Max(1, label.Top - bounds.Top - LogicalToDeviceUnits(2)));
-            var (symbol, color) = AgentTheme.ShortcutIcon(shortcut);
-            DrawText(graphics, symbol, AgentTheme.Title, icon, color);
-            DrawText(graphics, shortcut.Name, AgentTheme.Small, label, AgentTheme.TextPrimary);
+            Gradient(graphics, face, selected ? Color.FromArgb(24, 41, 68) : TileTop,
+                selected ? Color.FromArgb(16, 22, 30) : TileBottom, radius - 1);
+            var labelHeight = Scale(phone, 13);
+            var dotSize = Scale(phone, 4);
+            var label = new Rectangle(face.Left + 3, face.Bottom - labelHeight - Scale(phone, 8),
+                Math.Max(1, face.Width - 6), labelHeight);
+            var iconSize = Math.Max(0, Math.Min(label.Top - face.Top - 2, Scale(phone, 24)));
+            if (iconSize >= 5)
+            {
+                var icon = new Rectangle(face.Left + (face.Width - iconSize) / 2,
+                    face.Top + (label.Top - face.Top - iconSize) / 2, iconSize, iconSize);
+                DrawShortcut(graphics, shortcut, icon, iconFont);
+            }
+            DrawText(graphics, shortcut.Name, labelFont, label, AgentTheme.TextPrimary);
+            using var dot = new SolidBrush(selected ? SelectedBorder : Color.FromArgb(116, 120, 129));
+            graphics.FillEllipse(dot, face.Left + (face.Width - dotSize) / 2,
+                face.Bottom - dotSize - Scale(phone, 3), dotSize, dotSize);
         }
     }
 
-    private void Fill(Graphics graphics, Rectangle bounds, Color color, int radius)
+    private static void DrawToolbar(Graphics graphics, Rectangle phone, Rectangle screen)
     {
-        using var path = new GraphicsPath();
-        var pixels = Math.Max(1, Math.Min(LogicalToDeviceUnits(radius), Math.Min(bounds.Width, bounds.Height) / 2));
-        path.AddRoundedRectangle(bounds, new Size(pixels, pixels));
+        var width = screen.Width * 53 / 100;
+        var bar = new Rectangle(screen.Left + (screen.Width - width) / 2, screen.Top + Scale(phone, 9),
+            width, Scale(phone, 30));
+        var clock = new Rectangle(screen.Left + Scale(phone, 27), bar.Top, Scale(phone, 62), bar.Height);
+        using var clockFont = new Font("Segoe UI", Scale(phone, 18), FontStyle.Regular, GraphicsUnit.Pixel);
+        using var smallFont = new Font("Segoe UI Semibold", Scale(phone, 9), FontStyle.Regular, GraphicsUnit.Pixel);
+        DrawText(graphics, "9:41", clockFont, clock, AgentTheme.TextPrimary);
+        Gradient(graphics, bar, Color.FromArgb(30, 32, 36), Color.FromArgb(21, 23, 26), Scale(phone, 12));
+        var unit = bar.Width / 10f;
+        Rectangle Part(float x, float length) => new(bar.Left + (int)(x * unit),
+            bar.Top + Scale(phone, 4), Math.Max(1, (int)(length * unit)), bar.Height - Scale(phone, 8));
+
+        for (var profile = 0; profile < 3; profile++)
+        {
+            var button = Part(0.25f + profile, 0.93f);
+            if (profile == 0)
+            {
+                Gradient(graphics, button, Color.FromArgb(58, 135, 255), Color.FromArgb(18, 93, 244), Scale(phone, 7));
+            }
+            var glyph = Rectangle.Inflate(button, -Scale(phone, 5), -Scale(phone, 5));
+            DrawProfileGlyph(graphics, glyph, profile, AgentTheme.TextPrimary);
+        }
+
+        var battery = Part(3.42f, 2.39f);
+        DeckPaint.Fill(graphics, battery, Color.FromArgb(32, 35, 39), Scale(phone, 8));
+        var charge = new Rectangle(battery.Left + Scale(phone, 5), battery.Top + (battery.Height - Scale(phone, 7)) / 2,
+            Scale(phone, 13), Scale(phone, 7));
+        DeckPaint.Fill(graphics, charge, Color.FromArgb(75, 94, 84), Scale(phone, 2));
+        DeckPaint.Fill(graphics, Rectangle.Inflate(charge, -1, -1), AgentTheme.Green, Scale(phone, 2));
+        DrawText(graphics, "86%", smallFont,
+            new Rectangle(charge.Right, battery.Top, Math.Max(1, battery.Right - charge.Right), battery.Height), AgentTheme.TextPrimary);
+
+        var connect = Part(5.98f, 2.96f);
+        DeckPaint.Fill(graphics, connect, Color.FromArgb(34, 37, 43), Scale(phone, 8));
+        var dot = Scale(phone, 4);
+        using var status = new SolidBrush(Color.FromArgb(148, 156, 168));
+        graphics.FillEllipse(status, connect.Left + Scale(phone, 5), connect.Top + (connect.Height - dot) / 2, dot, dot);
+        DrawText(graphics, "Connect", smallFont,
+            Rectangle.FromLTRB(connect.Left + Scale(phone, 11), connect.Top, connect.Right, connect.Bottom), AgentTheme.TextSecondary);
+        DrawProfileGlyph(graphics, Rectangle.Inflate(Part(9.05f, 0.7f), -Scale(phone, 2), -Scale(phone, 5)),
+            3, AgentTheme.TextSecondary);
+    }
+
+    private static void DrawProfileGlyph(Graphics graphics, Rectangle bounds, int profile, Color color)
+    {
+        var side = Math.Min(bounds.Width, bounds.Height);
+        if (side < 3) return;
+        var x = bounds.Left + (bounds.Width - side) / 2;
+        var y = bounds.Top + (bounds.Height - side) / 2;
+        using var pen = new Pen(color, Math.Max(1, side * 0.09f));
         using var brush = new SolidBrush(color);
-        graphics.FillPath(brush, path);
+        switch (profile)
+        {
+            case 0:
+                graphics.DrawRectangle(pen, x, y + side / 3, side, side * 2 / 3);
+                graphics.DrawRectangle(pen, x + side / 3, y, side / 3, side / 3);
+                break;
+            case 1:
+                graphics.DrawEllipse(pen, x, y, side, side);
+                graphics.FillPolygon(brush, new PointF[]
+                {
+                    new(x + side * 0.4f, y + side * 0.27f),
+                    new(x + side * 0.72f, y + side * 0.5f),
+                    new(x + side * 0.4f, y + side * 0.73f),
+                });
+                break;
+            case 2:
+                graphics.DrawLines(pen, new PointF[]
+                {
+                    new(x, y + side * 0.56f), new(x + side * 0.25f, y + side * 0.56f),
+                    new(x + side * 0.4f, y + side * 0.22f), new(x + side * 0.6f, y + side * 0.8f),
+                    new(x + side * 0.76f, y + side * 0.56f), new(x + side, y + side * 0.56f),
+                });
+                break;
+            default:
+                var cell = Math.Max(1, (side - 2) / 2);
+                for (var row = 0; row < 2; row++)
+                for (var col = 0; col < 2; col++)
+                {
+                    graphics.DrawRectangle(pen, x + col * (cell + 2), y + row * (cell + 2), cell, cell);
+                }
+                break;
+        }
+    }
+
+    private static void DrawShortcut(Graphics graphics, DeckShortcut shortcut, Rectangle icon, Font font)
+    {
+        if (shortcut.Icon == "chrome")
+        {
+            using var red = new SolidBrush(Color.FromArgb(232, 76, 65));
+            using var yellow = new SolidBrush(Color.FromArgb(251, 188, 4));
+            using var green = new SolidBrush(Color.FromArgb(52, 168, 83));
+            graphics.FillPie(red, icon, 210, 120);
+            graphics.FillPie(yellow, icon, 330, 120);
+            graphics.FillPie(green, icon, 90, 120);
+            var center = Rectangle.Inflate(icon, -icon.Width / 4, -icon.Height / 4);
+            graphics.FillEllipse(Brushes.White, center);
+            using var blue = new SolidBrush(Color.FromArgb(66, 133, 244));
+            graphics.FillEllipse(blue, Rectangle.Inflate(center, -1, -1));
+            return;
+        }
+
+        var (symbol, color) = AgentTheme.ShortcutIcon(shortcut);
+        DeckPaint.Fill(graphics, icon, Color.FromArgb(35, color), Math.Max(1, icon.Width / 4));
+        DrawText(graphics, symbol, font, icon, color);
+    }
+
+    private static int Scale(Rectangle phone, int pixels)
+        => Math.Max(1, (int)Math.Round(phone.Width * pixels / 500d));
+
+    private static void Gradient(Graphics graphics, Rectangle bounds, Color first, Color last, int radius)
+    {
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        using var brush = new LinearGradientBrush(bounds, first, last, 75f);
+        DeckPaint.Fill(graphics, bounds, brush, radius);
     }
 
     private static void DrawText(Graphics graphics, string text, Font font, Rectangle bounds, Color color)
@@ -155,18 +383,20 @@ internal sealed class GridPreview : Control
     private Rectangle PhoneBounds()
     {
         var margin = LogicalToDeviceUnits(12);
-        var height = Height - 2 * margin;
-        var width = Math.Min(Width - 2 * margin, height * 23 / 10);
-        return new Rectangle((Width - width) / 2, margin, width, height);
+        var width = Math.Min(Width - 2 * margin, (Height - 2 * margin) * 21 / 10);
+        var height = width * 10 / 21;
+        return new Rectangle((Width - width) / 2, (Height - height) / 2, width, height);
     }
 
     private Rectangle SlotBounds(Rectangle phone, int slot)
     {
-        var padding = LogicalToDeviceUnits(13);
-        var gap = LogicalToDeviceUnits(5);
-        var top = phone.Top + LogicalToDeviceUnits(40);
+        var padding = Scale(phone, 27);
+        var gap = Scale(phone, 8);
+        var top = phone.Top + Scale(phone, 51);
         var width = (phone.Width - 2 * padding - (_columns - 1) * gap) / _columns;
-        var height = (phone.Bottom - padding - top - (_rows - 1) * gap) / _rows;
+        var available = phone.Bottom - Scale(phone, 18) - top;
+        var height = Math.Min((int)(width * 0.8), (available - (_rows - 1) * gap) / _rows);
+        top += (available - _rows * height - (_rows - 1) * gap) / 2;
         return new Rectangle(phone.Left + padding + slot % _columns * (width + gap),
             top + slot / _columns * (height + gap), width, height);
     }
@@ -189,6 +419,23 @@ internal sealed class GridPreview : Control
         if (index < 0) return;
         Focus();
         SlotActivated?.Invoke(index);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var slot = FindSlot(e.Location);
+        if (_hoverSlot == slot) return;
+        _hoverSlot = slot;
+        Cursor = slot >= 0 ? Cursors.Hand : Cursors.Default;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _hoverSlot = -1;
+        Invalidate();
     }
 
     protected override bool IsInputKey(Keys keyData)
@@ -225,12 +472,28 @@ internal sealed class GridPreview : Control
     protected override void OnDragEnter(DragEventArgs e) => OnDragOver(e);
 
     protected override void OnDragOver(DragEventArgs e)
-        => e.Effect = e.Data?.GetDataPresent(ShortcutDragFormat) == true &&
-            FindSlot(PointToClient(new Point(e.X, e.Y))) >= 0 ? DragDropEffects.Copy : DragDropEffects.None;
+    {
+        var slot = e.Data?.GetDataPresent(ShortcutDragFormat) == true
+            ? FindSlot(PointToClient(new Point(e.X, e.Y)))
+            : -1;
+        e.Effect = slot >= 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        if (_dropSlot == slot) return;
+        _dropSlot = slot;
+        Invalidate();
+    }
+
+    protected override void OnDragLeave(EventArgs e)
+    {
+        base.OnDragLeave(e);
+        _dropSlot = -1;
+        Invalidate();
+    }
 
     protected override void OnDragDrop(DragEventArgs e)
     {
         var index = FindSlot(PointToClient(new Point(e.X, e.Y)));
+        _dropSlot = -1;
+        Invalidate();
         if (index >= 0 && e.Data?.GetData(ShortcutDragFormat) is string id) ShortcutDropped?.Invoke(index, id);
     }
 }

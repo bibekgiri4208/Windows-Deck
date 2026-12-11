@@ -85,14 +85,15 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
                       0.0,
                       constraints.maxHeight - keyboardInset,
                     );
-                    final width = math.max(
-                      240.0,
-                      math.min(constraints.maxWidth - 40, 1040.0),
+                    final width = math.min(
+                      constraints.maxWidth *
+                          (constraints.maxWidth < 400 ? 0.96 : 0.94),
+                      1040.0,
                     );
                     final height = available < 160
                         ? available
                         : math.min(available - 28, 600.0);
-                    final compact = height < 320;
+                    final compact = height < 320 || width < 380;
 
                     return Padding(
                       padding: EdgeInsets.only(bottom: keyboardInset),
@@ -145,28 +146,32 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(26),
-        child: Column(
-          children: [
-            _header(compact),
-            const Divider(height: 1, color: _panelBorder),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  compact ? 16 : 24,
-                  compact ? 12 : 20,
-                  compact ? 16 : 24,
-                  compact ? 14 : 20,
+        child: MediaQuery.removeViewInsets(
+          context: context,
+          removeBottom: true,
+          child: SingleChildScrollView(
+            child: Column(
+              children: [
+                _header(compact, width),
+                const Divider(height: 1, color: _panelBorder),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    compact ? 16 : 24,
+                    compact ? 12 : 20,
+                    compact ? 16 : 24,
+                    compact ? 14 : 20,
+                  ),
+                  child: _setupBody(),
                 ),
-                child: _setupBody(),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _header(bool compact) {
+  Widget _header(bool compact, double width) {
     final name = widget.service.device?.name;
     final status = _statusLabel(widget.service.state);
 
@@ -176,21 +181,23 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
           : const EdgeInsets.fromLTRB(24, 18, 16, 16),
       child: Row(
         children: [
-          Container(
-            width: compact ? 36 : 44,
-            height: compact ? 36 : 44,
-            decoration: BoxDecoration(
-              color: _accent.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(compact ? 11 : 14),
-              border: Border.all(color: _accent.withValues(alpha: 0.32)),
+          if (width >= 300) ...[
+            Container(
+              width: compact ? 36 : 44,
+              height: compact ? 36 : 44,
+              decoration: BoxDecoration(
+                color: _accent.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(compact ? 11 : 14),
+                border: Border.all(color: _accent.withValues(alpha: 0.32)),
+              ),
+              child: Icon(
+                Icons.computer_rounded,
+                color: _accent,
+                size: compact ? 18 : 22,
+              ),
             ),
-            child: Icon(
-              Icons.computer_rounded,
-              color: _accent,
-              size: compact ? 18 : 22,
-            ),
-          ),
-          SizedBox(width: compact ? 10 : 14),
+            SizedBox(width: compact ? 10 : 14),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -222,7 +229,13 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
               ],
             ),
           ),
-          _StatusChip(label: status, state: widget.service.state),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: width * 0.32),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: _StatusChip(label: status, state: widget.service.state),
+            ),
+          ),
           const SizedBox(width: 8),
           IconButton(
             tooltip: 'Close PC panel',
@@ -300,32 +313,21 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
         const SizedBox(height: 22),
         const _SectionLabel('Connect by address'),
         const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: SizedBox(
-                height: 42,
-                child: TextField(
-                  controller: _addressController,
-                  onSubmitted: (_) => _connectManual(),
-                  style: const TextStyle(fontSize: 14),
-                  decoration: _inputDecoration(
-                    hint: '192.168.1.25 or 192.168.1.25:47800',
-                    icon: Icons.lan_outlined,
-                  ),
-                ),
-              ),
+        _InputWithAction(
+          input: TextField(
+            controller: _addressController,
+            onSubmitted: (_) => _connectManual(),
+            style: const TextStyle(fontSize: 14),
+            decoration: _inputDecoration(
+              hint: '192.168.1.25 or 192.168.1.25:47800',
+              icon: Icons.lan_outlined,
             ),
-            const SizedBox(width: 10),
-            SizedBox(
-              height: 42,
-              child: _PrimaryButton(
-                icon: Icons.arrow_forward_rounded,
-                label: 'Connect',
-                onPressed: connecting ? null : _connectManual,
-              ),
-            ),
-          ],
+          ),
+          action: _PrimaryButton(
+            icon: Icons.arrow_forward_rounded,
+            label: 'Connect',
+            onPressed: connecting ? null : _connectManual,
+          ),
         ),
         if (connecting) ...[
           const SizedBox(height: 18),
@@ -558,12 +560,14 @@ class _PairingCard extends StatelessWidget {
             children: [
               const Icon(Icons.key_rounded, color: _pcAmber, size: 18),
               const SizedBox(width: 8),
-              const Text(
-                'Pair this phone',
-                style: TextStyle(
-                  color: Color(0xFFF3E5CE),
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
+              const Expanded(
+                child: Text(
+                  'Pair this phone',
+                  style: TextStyle(
+                    color: Color(0xFFF3E5CE),
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -579,44 +583,61 @@ class _PairingCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 190),
-                  child: SizedBox(
-                    height: 42,
-                    child: TextField(
-                      controller: controller,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(6),
-                      ],
-                      onSubmitted: (_) => onSubmit(),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 4,
-                      ),
-                      decoration: _inputDecoration(hint: '000000'),
-                    ),
-                  ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 330),
+            child: _InputWithAction(
+              input: TextField(
+                controller: controller,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(6),
+                ],
+                onSubmitted: (_) => onSubmit(),
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 4,
                 ),
+                decoration: _inputDecoration(hint: '000000'),
               ),
-              const SizedBox(width: 10),
-              SizedBox(
-                height: 42,
-                child: _PrimaryButton(
-                  icon: Icons.lock_open_rounded,
-                  label: 'Pair',
-                  onPressed: onSubmit,
-                ),
+              action: _PrimaryButton(
+                icon: Icons.lock_open_rounded,
+                label: 'Pair',
+                onPressed: onSubmit,
               ),
-            ],
+            ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _InputWithAction extends StatelessWidget {
+  const _InputWithAction({required this.input, required this.action});
+
+  final Widget input;
+  final Widget action;
+
+  @override
+  Widget build(BuildContext context) {
+    final textSize = MediaQuery.textScalerOf(context).scale(14);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final horizontal = constraints.maxWidth >= 190 + textSize * 5;
+        return Flex(
+          direction: horizontal ? Axis.horizontal : Axis.vertical,
+          crossAxisAlignment: horizontal
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.stretch,
+          children: [
+            if (horizontal) Expanded(child: input) else input,
+            const SizedBox(width: 10, height: 8),
+            action,
+          ],
+        );
+      },
     );
   }
 }
@@ -637,9 +658,11 @@ class _WorkingRow extends StatelessWidget {
           child: CircularProgressIndicator(strokeWidth: 2, color: _accent),
         ),
         const SizedBox(width: 10),
-        Text(
-          label,
-          style: const TextStyle(color: Color(0xFFAEB5C0), fontSize: 12.5),
+        Flexible(
+          child: Text(
+            label,
+            style: const TextStyle(color: Color(0xFFAEB5C0), fontSize: 12.5),
+          ),
         ),
       ],
     );
