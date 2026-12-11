@@ -37,7 +37,7 @@ internal sealed class TelemetryProvider
     private ulong _previousUser;
     private bool _hasCpuSample;
 
-    public object Snapshot()
+    public object Snapshot(AppGridLayout? appGrid = null)
     {
         var memory = ReadMemory();
         var cpuPercent = ReadCpuPercent();
@@ -61,6 +61,7 @@ internal sealed class TelemetryProvider
             drives,
             battery,
             networks,
+            appGrid,
         };
     }
 

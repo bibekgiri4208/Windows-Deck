@@ -7,7 +7,7 @@ namespace WinDeck.Agent;
 /// <summary>Network helpers shared by the pairing window and tray menu.</summary>
 internal static class AgentNetwork
 {
-    public static List<string> GetIpv4Addresses()
+    private static List<string> GetIpv4Addresses()
     {
         try
         {
@@ -38,14 +38,8 @@ internal static class AgentNetwork
         }
     }
 
-    public static string BuildWebSocketAddresses(int port)
-        => string.Join(
-            Environment.NewLine,
-            GetIpv4Addresses().Select(address => $"ws://{address}:{port}/ws"));
+    public static string[] GetAddresses(int port)
+        => GetIpv4Addresses().Select(host => $"{host}:{port}").ToArray();
 
-    public static string BuildPrimaryAddress(int port)
-    {
-        var host = GetIpv4Addresses()[0];
-        return $"{host}:{port}";
-    }
+    public static string BuildPrimaryAddress(int port) => GetAddresses(port)[0];
 }

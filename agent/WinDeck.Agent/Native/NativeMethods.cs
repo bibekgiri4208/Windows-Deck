@@ -74,15 +74,17 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern uint SendInput(uint inputCount, Input[] inputs, int sizeOfInput);
 
-    [DllImport("user32.dll")]
-    internal static extern bool ReleaseCapture();
+    internal static void UseDarkTitleBar(nint window)
+    {
+        if (SystemInformation.HighContrast) return;
 
-    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
-    internal static extern IntPtr SendMessage(
-        IntPtr window,
-        int message,
-        IntPtr wParam,
-        IntPtr lParam);
+        const int useImmersiveDarkMode = 20;
+        var enabled = 1;
+        _ = DwmSetWindowAttribute(window, useImmersiveDarkMode, ref enabled, sizeof(int));
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
 
     [DllImport("user32.dll")]
     internal static extern bool LockWorkStation();

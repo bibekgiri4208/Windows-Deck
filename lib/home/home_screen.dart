@@ -56,11 +56,11 @@ enum _GridLayout {
   String get storageValue => '${rows}x$columns';
   int get slots => rows * columns;
 
-  static _GridLayout fromStorage(String? value) {
+  static _GridLayout? fromStorage(String? value) {
     for (final layout in values) {
       if (layout.storageValue == value) return layout;
     }
-    return twoByFour;
+    return null;
   }
 }
 
@@ -131,6 +131,8 @@ class _HomeScreenState extends State<HomeScreen>
   int _selectedProfile = 0;
   _GridLayout _gridLayout = _GridLayout.twoByFour;
   bool _gridLayoutChosen = false;
+  bool _gridLayoutRestored = false;
+  String? _appliedGridRevision;
 
   static const List<_DeckApp> _productivityApps = [
     _DeckApp(name: 'Chrome', asset: 'assets/icons/chrome.svg'),
@@ -160,21 +162,60 @@ class _HomeScreenState extends State<HomeScreen>
     );
     _ownsPcService = widget.pcService == null;
     _pcService = widget.pcService ?? PcService();
+    _pcService.addListener(_applyPcGridLayout);
     _restoreGridLayout();
   }
 
   Future<void> _restoreGridLayout() async {
     final saved = await PcStore.read(_gridLayoutKey);
-    if (!mounted || _gridLayoutChosen) return;
+    if (!mounted) return;
 
-    final layout = _GridLayout.fromStorage(saved);
-    if (layout != _gridLayout) {
+    final parts = saved?.split('|');
+    final layout = _GridLayout.fromStorage(parts?.first);
+    _appliedGridRevision = parts?.length == 2 ? parts?.last : null;
+    if (!_gridLayoutChosen && layout != null && layout != _gridLayout) {
       setState(() => _gridLayout = layout);
     }
+    _gridLayoutRestored = true;
+    if (_gridLayoutChosen) _saveGridLayout();
+    _applyPcGridLayout();
+  }
+
+  void _applyPcGridLayout() {
+    final update = _pcService.telemetry?.appGrid;
+    if (!_gridLayoutRestored ||
+        !_pcService.isConnected ||
+        update == null ||
+        update.revision == _appliedGridRevision) {
+      return;
+    }
+
+    final layout = _GridLayout.fromStorage('${update.rows}x${update.columns}');
+    if (layout == null) return;
+
+    // Each Apply from Windows takes effect once; later telemetry snapshots
+    // must not undo a new choice made with the phone's picker.
+    _appliedGridRevision = update.revision;
+    if (_gridLayout != layout) {
+      setState(() => _gridLayout = layout);
+    }
+    _saveGridLayout();
+  }
+
+  void _saveGridLayout() {
+    final value = _gridLayout.storageValue;
+    final revision = _appliedGridRevision;
+    unawaited(
+      PcStore.write(
+        _gridLayoutKey,
+        revision == null ? value : '$value|$revision',
+      ),
+    );
   }
 
   @override
   void dispose() {
+    _pcService.removeListener(_applyPcGridLayout);
     _gridEntryController.dispose();
     if (_ownsPcService) {
       _pcService.dispose();
@@ -205,7 +246,7 @@ class _HomeScreenState extends State<HomeScreen>
       });
       _animateDeckFrom(globalOrigin);
     }
-    unawaited(PcStore.write(_gridLayoutKey, layout.storageValue));
+    if (_gridLayoutRestored) _saveGridLayout();
   }
 
   void _animateDeckFrom(Offset globalOrigin) {

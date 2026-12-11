@@ -1,7 +1,30 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:win_deck/home/home_screen.dart';
 import 'package:win_deck/main.dart';
+import 'package:win_deck/pc/pc_service.dart';
+
+Map<String, String> _mockStorage() {
+  const channel = MethodChannel('win_deck/storage');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final values = <String, String>{};
+  messenger.setMockMethodCallHandler(channel, (call) async {
+    final arguments = call.arguments as Map<Object?, Object?>;
+    final key = arguments['key'] as String;
+    if (call.method == 'getString') return values[key];
+    values[key] = arguments['value'] as String;
+    return null;
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  return values;
+}
+
+Finder _layoutOption(String label) => find.ancestor(
+  of: find.text(label),
+  matching: find.byWidgetPredicate((widget) => widget is CheckedPopupMenuItem),
+);
 
 void main() {
   testWidgets('home screen shows the profile bar and deck apps', (
@@ -101,27 +124,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-    const storage = MethodChannel('win_deck/storage');
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final values = <String, String>{};
-    messenger.setMockMethodCallHandler(storage, (call) async {
-      final arguments = call.arguments as Map<Object?, Object?>;
-      final key = arguments['key'] as String;
-      if (call.method == 'getString') return values[key];
-      values[key] = arguments['value'] as String;
-      return null;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(storage, null));
-
+    final values = _mockStorage();
     final picker = find.byTooltip('App grid layout');
     final emptySlots = find.byKey(const ValueKey('empty-app-slot'));
-    Finder option(String label) => find.ancestor(
-      of: find.text(label),
-      matching: find.byWidgetPredicate(
-        (widget) => widget is CheckedPopupMenuItem,
-      ),
-    );
     await tester.pumpWidget(const WinDeckApp());
     await tester.pumpAndSettle();
     expect(emptySlots, findsNothing);
@@ -134,7 +139,7 @@ void main() {
     ]) {
       await tester.tap(picker);
       await tester.pumpAndSettle();
-      await tester.tap(option(label));
+      await tester.tap(_layoutOption(label));
       await tester.pumpAndSettle();
 
       final chrome = tester.getCenter(find.text('Chrome'));
@@ -162,11 +167,11 @@ void main() {
     await tester.tap(picker);
     await tester.pumpAndSettle();
     expect(
-      tester.widget<CheckedPopupMenuItem>(option('3 × 5')).checked,
+      tester.widget<CheckedPopupMenuItem>(_layoutOption('3 × 5')).checked,
       isTrue,
     );
 
-    await tester.tap(option('3 × 5'));
+    await tester.tap(_layoutOption('3 × 5'));
     await tester.pumpAndSettle();
     tester.view.physicalSize = const Size(480, 240);
     await tester.pumpAndSettle();
@@ -177,6 +182,62 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Windows grid updates sync once without overriding the phone picker',
+    (tester) async {
+      final values = _mockStorage()..['grid.layout'] = '2x5';
+      final service = PcService();
+      addTearDown(service.dispose);
+      final app = MaterialApp(home: HomeScreen(pcService: service));
+      final emptySlots = find.byKey(const ValueKey('empty-app-slot'));
+
+      void update(int rows, int columns, String revision) {
+        service.debugApplyTelemetry(
+          PcTelemetry.fromJson({
+            'appGrid': {'rows': rows, 'columns': columns, 'revision': revision},
+          }),
+        );
+      }
+
+      await tester.pumpWidget(app);
+      await tester.pumpAndSettle();
+      expect(emptySlots, findsNWidgets(2));
+
+      await tester.tap(find.byTooltip('Multimedia'));
+      await tester.pumpAndSettle();
+      update(3, 5, 'first');
+      await tester.pumpAndSettle();
+      expect(find.text('Previous'), findsOneWidget);
+      expect(values['grid.layout'], '3x5|first');
+
+      await tester.tap(find.byTooltip('Productivity'));
+      await tester.pumpAndSettle();
+      expect(emptySlots, findsNWidgets(7));
+      await tester.tap(find.byTooltip('App grid layout'));
+      await tester.pumpAndSettle();
+      await tester.tap(_layoutOption('2 × 4'));
+      await tester.pumpAndSettle();
+      expect(values['grid.layout'], '2x4|first');
+
+      // After a restart/reconnect, repeat snapshots don't reapply an old selection.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(app);
+      update(3, 5, 'first');
+      await tester.pumpAndSettle();
+      expect(emptySlots, findsNothing);
+
+      update(9, 9, 'invalid');
+      await tester.pumpAndSettle();
+      expect(emptySlots, findsNothing);
+      update(3, 5, 'second');
+      await tester.pumpAndSettle();
+      expect(emptySlots, findsNWidgets(7));
+      expect(values['grid.layout'], '3x5|second');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('top bar shows the battery status', (tester) async {
     const channel = MethodChannel('win_deck/battery');

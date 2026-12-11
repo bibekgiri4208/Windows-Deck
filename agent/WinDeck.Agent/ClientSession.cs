@@ -298,7 +298,7 @@ internal sealed class ClientSession : IAsyncDisposable
                     {
                         type = "event",
                         @event = "telemetry",
-                        payload = _telemetry.Snapshot(),
+                        payload = _telemetry.Snapshot(_config.GetAppGrid()),
                     },
                     token);
             }

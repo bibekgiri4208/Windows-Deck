@@ -104,6 +104,8 @@ class PcGpu {
   }
 }
 
+typedef PcAppGrid = ({int rows, int columns, String revision});
+
 /// Snapshot pushed by the agent on the `telemetry` event.
 class PcTelemetry {
   const PcTelemetry({
@@ -121,6 +123,7 @@ class PcTelemetry {
     required this.batteryPercent,
     required this.charging,
     required this.receivedAt,
+    this.appGrid,
   });
 
   final String machine;
@@ -137,6 +140,7 @@ class PcTelemetry {
   final int? batteryPercent;
   final bool charging;
   final DateTime receivedAt;
+  final PcAppGrid? appGrid;
 
   int get memoryAvailableBytes =>
       (memoryTotalBytes - memoryUsedBytes).clamp(0, memoryTotalBytes);
@@ -164,6 +168,10 @@ class PcTelemetry {
         .toList(growable: false);
 
     final batteryPercent = _asNullableInt(battery['percent']);
+    final grid = _asMap(json['appGrid']);
+    final rows = grid['rows'];
+    final columns = grid['columns'];
+    final revision = grid['revision'];
 
     return PcTelemetry(
       machine: json['machine']?.toString() ?? 'Windows PC',
@@ -180,6 +188,14 @@ class PcTelemetry {
       batteryPercent: batteryPercent,
       charging: battery['charging'] == true,
       receivedAt: DateTime.now(),
+      appGrid:
+          rows is int &&
+              columns is int &&
+              revision is String &&
+              revision.isNotEmpty &&
+              !revision.contains('|')
+          ? (rows: rows, columns: columns, revision: revision)
+          : null,
     );
   }
 }

@@ -1,8 +1,15 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace WinDeck.Agent;
+
+internal sealed record AppGridLayout(int Rows, int Columns, Guid Revision)
+{
+    public static IReadOnlyList<(int Rows, int Columns)> Presets { get; } =
+        [(2, 4), (2, 5), (3, 4), (3, 5)];
+}
 
 /// <summary>
 /// Persistent agent settings. Lives in %APPDATA%\WinDeck\agent.json.
@@ -36,13 +43,47 @@ internal sealed class AgentConfig
 
     public List<string> PairedDevices { get; set; } = [];
 
+    [JsonInclude]
+    public AppGridLayout? AppGrid { get; private set; }
+
     public bool IsPaired => !string.IsNullOrWhiteSpace(AuthToken);
 
-    public string[] GetPairedDevices()
+    public AppGridLayout? GetAppGrid()
     {
         lock (_gate)
         {
-            return PairedDevices.ToArray();
+            return AppGrid;
+        }
+    }
+
+    public void SetAppGrid(int rows, int columns)
+    {
+        if (!AppGridLayout.Presets.Contains((rows, columns)))
+        {
+            throw new ArgumentException("Unsupported app grid layout.");
+        }
+
+        lock (_gate)
+        {
+            var previous = AppGrid;
+            AppGrid = new AppGridLayout(rows, columns, Guid.NewGuid());
+            try
+            {
+                SaveLocked();
+            }
+            catch
+            {
+                AppGrid = previous;
+                throw;
+            }
+        }
+    }
+
+    public (string? Pin, string[] Devices) GetPairingStatus()
+    {
+        lock (_gate)
+        {
+            return (string.IsNullOrWhiteSpace(PairingPin) ? null : PairingPin, PairedDevices.ToArray());
         }
     }
 
@@ -72,6 +113,12 @@ internal sealed class AgentConfig
         if (string.IsNullOrWhiteSpace(config.DisplayName))
         {
             config.DisplayName = Environment.MachineName;
+        }
+
+        if (config.AppGrid is { } grid &&
+            (grid.Revision == Guid.Empty || !AppGridLayout.Presets.Contains((grid.Rows, grid.Columns))))
+        {
+            config.AppGrid = null;
         }
 
         if (!config.IsPaired)
@@ -108,8 +155,17 @@ internal sealed class AgentConfig
     {
         lock (_gate)
         {
+            var previous = PairingPin;
             PairingPin = CreatePin();
-            SaveLocked();
+            try
+            {
+                SaveLocked();
+            }
+            catch
+            {
+                PairingPin = previous;
+                throw;
+            }
             return PairingPin;
         }
     }
@@ -160,7 +216,9 @@ internal sealed class AgentConfig
     private void SaveLocked()
     {
         Directory.CreateDirectory(Folder);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOptions));
+        var tempPath = FilePath + ".tmp";
+        File.WriteAllText(tempPath, JsonSerializer.Serialize(this, JsonOptions));
+        File.Move(tempPath, FilePath, overwrite: true);
     }
 
     private static string CreatePin()

@@ -11,8 +11,7 @@ internal enum AgentServerStatus
 }
 
 /// <summary>
-/// Tray-only application context. There is no main window; the pairing window
-/// is shown on demand and when the agent has not been paired yet.
+/// Keeps the agent running in the tray independently of its dashboard window.
 /// </summary>
 internal sealed class AgentContext : ApplicationContext
 {
@@ -22,7 +21,7 @@ internal sealed class AgentContext : ApplicationContext
     private readonly ContextMenuStrip _menu;
     private readonly SynchronizationContext _ui;
 
-    private PairingForm? _pairingForm;
+    private AgentForm? _window;
     private ToolStripMenuItem? _statusItem;
     private ToolStripMenuItem? _pairedItem;
     private AgentServerStatus _serverStatus;
@@ -43,13 +42,13 @@ internal sealed class AgentContext : ApplicationContext
             Visible = true,
             ContextMenuStrip = _menu,
         };
-        _tray.DoubleClick += (_, _) => ShowPairing();
+        _tray.DoubleClick += (_, _) => OpenWindow();
 
         _ = StartServerAsync();
 
         if (!config.IsPaired)
         {
-            RunOnUi(ShowPairing);
+            RunOnUi(OpenWindow);
         }
     }
 
@@ -87,13 +86,18 @@ internal sealed class AgentContext : ApplicationContext
         };
 
         var showItem = new ToolStripMenuItem(
-            "Show pairing code…",
+            "Open Win Deck Agent",
             null,
-            (_, _) => ShowPairing())
+            (_, _) => OpenWindow())
         {
             Font = AgentTheme.BodyStrong,
             Padding = new Padding(8, 6, 8, 6),
         };
+
+        var pairItem = new ToolStripMenuItem(
+            "Show pairing code…",
+            null,
+            (_, _) => ShowPairing());
 
         var copyItem = new ToolStripMenuItem(
             "Copy agent address",
@@ -117,6 +121,7 @@ internal sealed class AgentContext : ApplicationContext
             _pairedItem,
             new ToolStripSeparator(),
             showItem,
+            pairItem,
             copyItem,
             configItem,
             new ToolStripSeparator(),
@@ -141,7 +146,7 @@ internal sealed class AgentContext : ApplicationContext
 
         if (_pairedItem is not null)
         {
-            var devices = _config.GetPairedDevices();
+            var (_, devices) = _config.GetPairingStatus();
             _pairedItem.Text = devices.Length == 0
                 ? "No paired devices yet"
                 : $"{devices.Length} paired {(devices.Length == 1 ? "device" : "devices")}";
@@ -185,29 +190,39 @@ internal sealed class AgentContext : ApplicationContext
     {
         _serverStatus = status;
         RefreshMenu();
-        _pairingForm?.SetServerStatus(status);
+        _window?.SetServerStatus(status);
+    }
+
+    private void OpenWindow()
+    {
+        if (_window is { IsDisposed: false })
+        {
+            if (_window.WindowState == FormWindowState.Minimized)
+            {
+                _window.WindowState = FormWindowState.Normal;
+            }
+
+            _window.Activate();
+            return;
+        }
+
+        _window = new AgentForm(_config, OpenConfigFolder);
+        _window.SetServerStatus(_serverStatus);
+        _window.FormClosed += (_, _) => _window = null;
+        _window.Show();
     }
 
     private void ShowPairing()
     {
-        if (_pairingForm is { IsDisposed: false })
-        {
-            _pairingForm.Activate();
-            return;
-        }
-
-        var pin = _config.CreatePairingPin();
-        _pairingForm = new PairingForm(_config, pin, OpenConfigFolder);
-        _pairingForm.SetServerStatus(_serverStatus);
-        _pairingForm.FormClosed += (_, _) => _pairingForm = null;
-        _pairingForm.Show();
+        OpenWindow();
+        _window?.OpenPairing();
     }
 
     private void OnPaired(string device)
     {
         RunOnUi(() =>
         {
-            _pairingForm?.Close();
+            _window?.RefreshPairing();
             _tray.ShowBalloonTip(
                 4000,
                 "Device paired",
@@ -267,7 +282,7 @@ internal sealed class AgentContext : ApplicationContext
 
         _cleaned = true;
 
-        _pairingForm?.Close();
+        _window?.Close();
         _tray.Visible = false;
         _tray.Dispose();
         _menu.Dispose();
