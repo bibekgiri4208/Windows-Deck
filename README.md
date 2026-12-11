@@ -1,4 +1,4 @@
-# win_deck
+# Win Deck
 
 A Windows "Stream Deck" style dashboard. The Flutter app runs on a phone or
 tablet in landscape and controls a Windows PC through a small tray agent.
