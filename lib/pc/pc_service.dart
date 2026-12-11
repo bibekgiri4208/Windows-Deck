@@ -140,6 +140,33 @@ List<PcShortcut>? parsePcShortcuts(Object? value) {
   return List.unmodifiable(shortcuts);
 }
 
+const _shortcutIconSize = 256;
+
+Uint8List? parsePcShortcutIcon(Object? value) {
+  // Enough for a full 256×256 RGBA PNG, even if it barely compresses.
+  if (value is! String || value.length > 384 * 1024) return null;
+  try {
+    final png = base64Decode(value);
+    const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (png.length < 24 ||
+        !listEquals(png.sublist(0, signature.length), signature)) {
+      return null;
+    }
+    final header = ByteData.sublistView(png);
+    if (header.getUint32(12) != 0x49484452) return null; // PNG IHDR.
+    final width = header.getUint32(16);
+    final height = header.getUint32(20);
+    return width > 0 &&
+            width <= _shortcutIconSize &&
+            height > 0 &&
+            height <= _shortcutIconSize
+        ? png
+        : null;
+  } on FormatException {
+    return null;
+  }
+}
+
 /// Snapshot pushed by the agent on the `telemetry` event.
 class PcTelemetry {
   const PcTelemetry({
@@ -270,6 +297,7 @@ class PcService extends ChangeNotifier {
   PcDevice? _device;
   PcDevice? _savedDevice;
   PcTelemetry? _telemetry;
+  final _shortcutIcons = <String, Uint8List>{};
   String? _error;
   String? _token;
 
@@ -286,6 +314,7 @@ class PcService extends ChangeNotifier {
   PcDevice? get device => _device;
   PcDevice? get savedDevice => _savedDevice;
   PcTelemetry? get telemetry => _telemetry;
+  Uint8List? shortcutIcon(String id) => _shortcutIcons[id];
   List<double> get cpuHistory => List.unmodifiable(_cpuHistory);
   List<double> get memoryHistory => List.unmodifiable(_memoryHistory);
   List<double> get gpuHistory => List.unmodifiable(_gpuHistory);
@@ -689,14 +718,27 @@ class PcService extends ChangeNotifier {
           _pending.remove(id)?.complete(message);
         }
       case 'event':
+        final payload = message['payload'];
         if (message['event'] == 'telemetry') {
-          final payload = message['payload'];
           if (payload is Map) {
             _applyTelemetry(
               PcTelemetry.fromJson(payload.cast<String, dynamic>()),
             );
             _notify();
           }
+        } else if (message['event'] == 'shortcutIcons' &&
+            isConnected &&
+            payload is Map) {
+          var changed = false;
+          for (final shortcut in _telemetry?.shortcuts ?? <PcShortcut>[]) {
+            final icon = parsePcShortcutIcon(payload[shortcut.id]);
+            if (icon != null &&
+                !listEquals(icon, _shortcutIcons[shortcut.id])) {
+              _shortcutIcons[shortcut.id] = icon;
+              changed = true;
+            }
+          }
+          if (changed) _notify();
         }
       case 'error':
         _error = message['error']?.toString() ?? 'The PC reported an error.';
@@ -731,6 +773,14 @@ class PcService extends ChangeNotifier {
 
   void _applyTelemetry(PcTelemetry telemetry) {
     _telemetry = telemetry;
+    if (_shortcutIcons.isNotEmpty) {
+      final activeIds = telemetry.shortcuts
+          ?.map((shortcut) => shortcut.id)
+          .toSet();
+      _shortcutIcons.removeWhere(
+        (id, _) => !(activeIds?.contains(id) ?? false),
+      );
+    }
 
     void record(List<double> history, double percent) {
       history.add(percent.clamp(0, 100).toDouble());
@@ -744,13 +794,20 @@ class PcService extends ChangeNotifier {
 
   void _clearTelemetry() {
     _telemetry = null;
+    _shortcutIcons.clear();
     _cpuHistory.clear();
     _memoryHistory.clear();
     _gpuHistory.clear();
   }
 
   void _subscribeTelemetry() {
-    _send({'type': 'subscribe', 'event': 'telemetry', 'intervalMs': 1000});
+    _send({
+      'type': 'subscribe',
+      'event': 'telemetry',
+      'intervalMs': 1000,
+      'shortcutIcons': true,
+      'shortcutIconSize': _shortcutIconSize,
+    });
   }
 
   Future<void> _teardownSocket() async {

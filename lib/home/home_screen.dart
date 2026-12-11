@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -134,6 +135,7 @@ class _HomeScreenState extends State<HomeScreen>
   _GridLayout _gridLayout = _GridLayout.twoByFour;
   bool _receivedPcLayout = false;
   List<PcShortcut>? _shortcutTiles;
+  Map<String, Uint8List> _shortcutIcons = {};
   bool _receivedShortcuts = false;
   int _shortcutPage = 0;
   bool _switchingProfile = false;
@@ -177,8 +179,18 @@ class _HomeScreenState extends State<HomeScreen>
     if (!mounted || _receivedShortcuts || saved == null) return;
 
     try {
-      final shortcuts = parsePcShortcuts(jsonDecode(saved));
-      if (shortcuts != null) setState(() => _shortcutTiles = shortcuts);
+      final items = jsonDecode(saved);
+      final shortcuts = parsePcShortcuts(items);
+      if (shortcuts == null) return;
+      final icons = <String, Uint8List>{};
+      for (final item in items as List) {
+        final icon = parsePcShortcutIcon(item['iconPng']);
+        if (icon != null) icons[item['id'] as String] = icon;
+      }
+      setState(() {
+        _shortcutTiles = shortcuts;
+        _shortcutIcons = icons;
+      });
     } on FormatException {
       // Ignore an unreadable cached deck.
     }
@@ -195,11 +207,20 @@ class _HomeScreenState extends State<HomeScreen>
     }
     _receivedShortcuts = true;
     final shortcuts = telemetry.shortcuts;
-    if (listEquals(shortcuts, _shortcutTiles)) return;
+    final icons = <String, Uint8List>{};
+    for (final item in shortcuts ?? <PcShortcut>[]) {
+      final icon = _pcService.shortcutIcon(item.id) ?? _shortcutIcons[item.id];
+      if (icon != null) icons[item.id] = icon;
+    }
+    final deckChanged = !listEquals(shortcuts, _shortcutTiles);
+    if (!deckChanged && mapEquals(icons, _shortcutIcons)) return;
     setState(() {
       _shortcutTiles = shortcuts;
-      _shortcutPage = 0;
-      if (_selectedProfile == _productivityProfile) _selectedApp = 0;
+      _shortcutIcons = icons;
+      if (deckChanged) {
+        _shortcutPage = 0;
+        if (_selectedProfile == _productivityProfile) _selectedApp = 0;
+      }
     });
 
     if (shortcuts == null) {
@@ -210,7 +231,13 @@ class _HomeScreenState extends State<HomeScreen>
           _shortcutsKey,
           jsonEncode([
             for (final item in shortcuts)
-              {'id': item.id, 'name': item.name, 'icon': item.icon},
+              {
+                'id': item.id,
+                'name': item.name,
+                'icon': item.icon,
+                if (icons[item.id] case final png?)
+                  'iconPng': base64Encode(png),
+              },
           ]),
         ),
       );
@@ -333,7 +360,7 @@ class _HomeScreenState extends State<HomeScreen>
     final shortcut = _shortcutTiles?[index];
     final app = shortcut == null
         ? _productivityApps[index]
-        : _DeckApp.shortcut(shortcut);
+        : _DeckApp.shortcut(shortcut, _shortcutIcons[shortcut.id]);
     return _AppCard(
       app: app,
       width: width,
@@ -2855,13 +2882,27 @@ class _AppIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (_DeckApp._websiteAssets.containsKey(app.icon)) return _fallback();
+
+    if (app.iconPng case final png?) {
+      return Image.memory(
+        png,
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
+        excludeFromSemantics: true,
+        errorBuilder: (context, error, stack) => _fallback(),
+      );
+    }
+    return _fallback();
+  }
+
+  Widget _fallback() {
     final asset = app.asset;
 
     if (asset == null) {
       final (icon, color) = switch (app.icon) {
-        'youtube' => (Icons.smart_display_rounded, const Color(0xFFFF514F)),
-        'gmail' => (Icons.mail_outline_rounded, const Color(0xFF92B7FC)),
-        'facebook' => (Icons.facebook, const Color(0xFF77AAFF)),
         'website' => (Icons.language_rounded, const Color(0xFF92B7FC)),
         _ => (Icons.desktop_windows_rounded, const Color(0xFF92B7FC)),
       };
@@ -2894,26 +2935,37 @@ class _AppIcon extends StatelessWidget {
 }
 
 class _DeckApp {
-  const _DeckApp({required this.name, required this.asset}) : icon = null;
+  const _DeckApp({required this.name, required this.asset})
+    : icon = null,
+      iconPng = null;
 
-  _DeckApp.shortcut(PcShortcut shortcut)
+  _DeckApp.shortcut(PcShortcut shortcut, this.iconPng)
     : name = shortcut.name,
       icon = shortcut.icon,
-      asset = switch (shortcut.icon) {
-        'chatgpt' => 'assets/icons/openai.svg',
-        'gemini' => 'assets/icons/gemini.svg',
-        'github' => 'assets/icons/github.svg',
-        'claude' => 'assets/icons/claude.svg',
-        'chrome' => 'assets/icons/chrome.svg',
-        'edge' => 'assets/icons/edge.svg',
-        'vscode' => 'assets/icons/vscode.svg',
-        'explorer' => 'assets/icons/fileexplorer.svg',
-        'unity' => 'assets/icons/unity.svg',
-        'spotify' => 'assets/icons/spotify.svg',
-        _ => null,
-      };
+      asset =
+          _websiteAssets[shortcut.icon] ??
+          switch (shortcut.icon) {
+            'chrome' => 'assets/icons/chrome.svg',
+            'edge' => 'assets/icons/edge.svg',
+            'vscode' => 'assets/icons/vscode.svg',
+            'explorer' => 'assets/icons/fileexplorer.svg',
+            'unity' => 'assets/icons/unity.svg',
+            'spotify' => 'assets/icons/spotify.svg',
+            _ => null,
+          };
+
+  static const _websiteAssets = {
+    'chatgpt': 'assets/icons/openai.svg',
+    'gemini': 'assets/icons/gemini.svg',
+    'github': 'assets/icons/github.svg',
+    'claude': 'assets/icons/claude.svg',
+    'youtube': 'assets/icons/youtube.svg',
+    'gmail': 'assets/icons/gmail.svg',
+    'facebook': 'assets/icons/facebook.svg',
+  };
 
   final String name;
   final String? asset;
   final String? icon;
+  final Uint8List? iconPng;
 }

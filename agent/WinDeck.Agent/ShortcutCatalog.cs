@@ -35,10 +35,12 @@ internal static class ShortcutCatalog
         }
 
         var address = WebsiteAddress(url.Trim());
-        var preset = ChromePresets.FirstOrDefault(item =>
-            IsWebsiteHost(address, new Uri(item.Target).IdnHost));
-        return new DeckShortcut(Guid.NewGuid().ToString("N"), name, "chrome-link", address.AbsoluteUri, preset?.Icon ?? "website");
+        return new DeckShortcut(Guid.NewGuid().ToString("N"), name, "chrome-link", address.AbsoluteUri, WebsiteIcon(address));
     }
+
+    internal static string WebsiteIcon(Uri address)
+        => IsWebsiteHost(address, "youtu.be") ? "youtube" :
+            ChromePresets.FirstOrDefault(item => IsWebsiteHost(address, new Uri(item.Target).IdnHost))?.Icon ?? "website";
 
     private static bool IsWebsiteHost(Uri address, string host)
     {

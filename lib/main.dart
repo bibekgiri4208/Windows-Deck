@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'home/home_screen.dart';
+import 'home/win_deck_splash.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -40,7 +41,7 @@ class WinDeckApp extends StatelessWidget {
         ),
         splashFactory: NoSplash.splashFactory,
       ),
-      home: const HomeScreen(),
+      home: const WinDeckSplash(child: HomeScreen()),
     );
   }
 }

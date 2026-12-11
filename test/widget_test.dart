@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -33,6 +35,10 @@ Finder _presetOption(String label) => find.ancestor(
 class _ShortcutTestService extends PcService {
   final launchedIds = <String>[];
   final selectedProfiles = <String>[];
+  final icons = <String, Uint8List>{};
+
+  @override
+  Uint8List? shortcutIcon(String id) => icons[id];
 
   @override
   Future<bool> launchShortcut(String id) async {
@@ -53,10 +59,81 @@ class _PairingTestService extends PcService {
 }
 
 void main() {
+  testWidgets('launch scales four logo tiles in order above the title', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 200);
+    tester.view.padding = const FakeViewPadding(left: 38, right: 26);
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await tester.pumpWidget(const WinDeckApp());
+    final title = find.text('Win Deck');
+    final titleFade = find.byWidgetPredicate(
+      (widget) =>
+          widget is FadeTransition &&
+          widget.child is Text &&
+          (widget.child! as Text).data == 'Win Deck',
+    );
+    final logoAndTitle = find
+        .ancestor(of: titleFade, matching: find.byType(Column))
+        .first;
+    final tiles = find.descendant(
+      of: logoAndTitle,
+      matching: find.byType(ScaleTransition),
+    );
+    List<double> scales() => tester
+        .widgetList<ScaleTransition>(tiles)
+        .map((tile) => tile.scale.value)
+        .toList();
+
+    expect(scales(), [0, 0, 0, 0]);
+    expect(find.byTooltip('Productivity').hitTestable(), findsNothing);
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(scales(), [greaterThan(0), 0, 0, 0]);
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(scales().take(3), everyElement(greaterThan(0)));
+    expect(scales().last, 0);
+    expect(tester.widget<FadeTransition>(titleFade).opacity.value, 0);
+
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(scales(), [1, 1, 1, 1]);
+    expect(
+      tester.widget<FadeTransition>(titleFade).opacity.value,
+      greaterThan(0.9),
+    );
+    expect(
+      tester.getTopLeft(title).dy,
+      greaterThan(tester.getBottomLeft(tiles.last).dy),
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(find.byTooltip('Productivity').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('launch skips the animation when reduced motion is enabled', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+
+    await tester.pumpWidget(const WinDeckApp());
+    expect(find.text('Win Deck'), findsNothing);
+    expect(find.byTooltip('Productivity').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('home screen shows the profile bar and deck apps', (
     tester,
   ) async {
     await tester.pumpWidget(const WinDeckApp());
+    await tester.pumpAndSettle();
 
     expect(find.textContaining(RegExp(r'^\d{1,2}:\d{2}$')), findsOneWidget);
 
@@ -99,6 +176,7 @@ void main() {
 
   testWidgets('Connect button opens the PC connection panel', (tester) async {
     await tester.pumpWidget(const WinDeckApp());
+    await tester.pumpAndSettle();
 
     final dot = find.byWidgetPredicate(
       (widget) =>
@@ -160,6 +238,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(const WinDeckApp());
+    await tester.pumpAndSettle();
 
     final chrome = tester.getCenter(find.text('Chrome'));
     final github = tester.getCenter(find.text('GitHub'));
@@ -303,15 +382,14 @@ void main() {
     await tester.pumpWidget(screen);
     await tester.pumpAndSettle();
 
-    service.debugApplyTelemetry(
-      PcTelemetry.fromJson({
-        'shortcuts': [
-          {'id': 'web-youtube', 'name': 'YouTube', 'icon': 'youtube'},
-          for (var i = 1; i <= 8; i++)
-            {'id': 'app-$i', 'name': 'Windows App $i', 'icon': 'app'},
-        ],
-      }),
-    );
+    final telemetry = PcTelemetry.fromJson({
+      'shortcuts': [
+        {'id': 'web-youtube', 'name': 'YouTube', 'icon': 'youtube'},
+        for (var i = 1; i <= 8; i++)
+          {'id': 'app-$i', 'name': 'Windows App $i', 'icon': 'app'},
+      ],
+    });
+    service.debugApplyTelemetry(telemetry);
     await tester.pumpAndSettle();
     expect(values['grid.shortcuts'], contains('web-youtube'));
     expect(find.text('YouTube'), findsOneWidget);
@@ -322,6 +400,22 @@ void main() {
     await tester.tap(find.byTooltip('Next grid page'));
     await tester.pumpAndSettle();
     expect(find.text('YouTube'), findsNothing);
+
+    service.icons['app-8'] = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNkYPj/HwADBwIA73jVcQAAAABJRU5ErkJggg==',
+    );
+    final customIcon = find.byWidgetPredicate(
+      (widget) => widget is Image && widget.image is MemoryImage,
+    );
+    service.debugApplyTelemetry(telemetry);
+    await tester.pumpAndSettle();
+    expect(find.text('YouTube'), findsNothing);
+    expect(customIcon, findsOneWidget);
+    expect(
+      values['grid.shortcuts'],
+      contains(base64Encode(service.icons['app-8']!)),
+    );
+
     await tester.tap(find.text('Windows App 8'));
     await tester.pumpAndSettle();
     expect(service.launchedIds, ['web-youtube', 'app-8']);
@@ -331,6 +425,11 @@ void main() {
     await tester.pumpWidget(screen);
     await tester.pumpAndSettle();
     expect(find.text('YouTube'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next grid page'));
+    await tester.pumpAndSettle();
+    expect(customIcon, findsOneWidget);
+    await tester.tap(find.byTooltip('Previous grid page'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('YouTube'));
     await tester.pumpAndSettle();
     expect(service.launchedIds, hasLength(2));
@@ -419,6 +518,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await tester.pumpWidget(const WinDeckApp());
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('PC connection'));
     await tester.pumpAndSettle();
@@ -544,6 +644,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(const WinDeckApp());
+    await tester.pumpAndSettle();
 
     Color? iconColor(String label) => tester
         .widget<Icon>(
@@ -587,6 +688,7 @@ void main() {
 
   testWidgets('system profile shows live PC metrics', (tester) async {
     await tester.pumpWidget(const WinDeckApp());
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('System'));
     await tester.pumpAndSettle();

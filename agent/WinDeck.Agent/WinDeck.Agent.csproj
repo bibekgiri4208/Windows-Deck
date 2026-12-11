@@ -20,6 +20,7 @@
     <!-- Kestrel gives us a WebSocket server that can bind to the LAN without
          the URL ACL / elevation headaches of HttpListener. -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <EmbeddedResource Include="Icons/*.png" LogicalName="WinDeck.Icons.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

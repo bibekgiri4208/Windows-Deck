@@ -18,6 +18,10 @@ internal sealed class ClientMessage
 
     public int? IntervalMs { get; set; }
 
+    public bool ShortcutIcons { get; set; }
+
+    public int? ShortcutIconSize { get; set; }
+
     public string? Token { get; set; }
 
     public string? Pin { get; set; }

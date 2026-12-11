@@ -190,10 +190,63 @@ internal static class DeckPaint
     }
 }
 
+internal sealed class ShortcutIconPainter
+{
+    private readonly Control _owner;
+    private readonly Dictionary<DeckShortcut, Bitmap?> _images = new();
+
+    public ShortcutIconPainter(Control owner)
+    {
+        _owner = owner;
+        owner.Disposed += (_, _) =>
+        {
+            foreach (var image in _images.Values) image?.Dispose();
+            _images.Clear();
+        };
+    }
+
+    public void Draw(Graphics graphics, DeckShortcut shortcut, Rectangle bounds, Font font)
+    {
+        if (!_images.TryGetValue(shortcut, out var image))
+        {
+            _images.Add(shortcut, null);
+            _ = LoadAsync(shortcut);
+            image = _images[shortcut];
+        }
+
+        if (image is not null)
+        {
+            var state = graphics.Save();
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.DrawImage(image, bounds);
+            graphics.Restore(state);
+            return;
+        }
+
+        var (glyph, color) = AgentTheme.ShortcutIcon(shortcut);
+        TextRenderer.DrawText(graphics, glyph, font, bounds, color,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+    }
+
+    private async Task LoadAsync(DeckShortcut shortcut)
+    {
+        var png = await ShortcutIcons.GetAsync(shortcut);
+        if (_owner.IsDisposed || png is null) return;
+        using var stream = new MemoryStream(png);
+        using var source = Image.FromStream(stream);
+        _images[shortcut] = new Bitmap(source);
+        _owner.Invalidate();
+    }
+}
+
 internal sealed class ShortcutLibraryList : ListBox
 {
+    private readonly ShortcutIconPainter _icons;
+
     public ShortcutLibraryList()
     {
+        _icons = new ShortcutIconPainter(this);
         AccessibleName = "Available shortcuts";
         BorderStyle = BorderStyle.None;
         BackColor = AgentTheme.SurfaceRaised;
@@ -220,14 +273,15 @@ internal sealed class ShortcutLibraryList : ListBox
         var selected = (e.State & DrawItemState.Selected) != 0;
         using var background = new SolidBrush(selected ? AgentTheme.AccentSurface : BackColor);
         e.Graphics.FillRectangle(background, e.Bounds);
-        var (glyph, color) = AgentTheme.ShortcutIcon(shortcut);
-        var glyphBounds = new Rectangle(e.Bounds.Left + LogicalToDeviceUnits(5), e.Bounds.Top,
-            LogicalToDeviceUnits(27), e.Bounds.Height);
-        var nameBounds = new Rectangle(glyphBounds.Right + LogicalToDeviceUnits(4), e.Bounds.Top,
-            Math.Max(0, e.Bounds.Right - glyphBounds.Right - LogicalToDeviceUnits(10)), e.Bounds.Height);
+        var iconSize = LogicalToDeviceUnits(22);
+        var iconBounds = new Rectangle(e.Bounds.Left + LogicalToDeviceUnits(7),
+            e.Bounds.Top + (e.Bounds.Height - iconSize) / 2, iconSize, iconSize);
+        var nameLeft = iconBounds.Right + LogicalToDeviceUnits(7);
+        var nameBounds = new Rectangle(nameLeft, e.Bounds.Top,
+            Math.Max(0, e.Bounds.Right - nameLeft - LogicalToDeviceUnits(6)), e.Bounds.Height);
         const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
             TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-        TextRenderer.DrawText(e.Graphics, glyph, AgentTheme.BodyStrong, glyphBounds, color, flags | TextFormatFlags.HorizontalCenter);
+        _icons.Draw(e.Graphics, shortcut, iconBounds, AgentTheme.BodyStrong);
         TextRenderer.DrawText(e.Graphics, shortcut.Name, Font, nameBounds, ForeColor, flags);
         e.DrawFocusRectangle();
     }
@@ -248,6 +302,7 @@ internal sealed class GridPreview : Control
     private int _hoverSlot = -1;
     private int _dropSlot = -1;
     private IReadOnlyList<DeckShortcut> _shortcuts = [];
+    private readonly ShortcutIconPainter _icons;
 
     public event Action<int>? SlotSelected;
     public event Action<int>? SlotActivated;
@@ -255,6 +310,7 @@ internal sealed class GridPreview : Control
 
     public GridPreview()
     {
+        _icons = new ShortcutIconPainter(this);
         SetStyle(ControlStyles.Selectable, true);
         DoubleBuffered = true;
         ResizeRedraw = true;
@@ -332,7 +388,7 @@ internal sealed class GridPreview : Control
             {
                 var icon = new Rectangle(face.Left + (face.Width - iconSize) / 2,
                     face.Top + (label.Top - face.Top - iconSize) / 2, iconSize, iconSize);
-                DrawShortcut(graphics, shortcut, icon, iconFont);
+                _icons.Draw(graphics, shortcut, icon, iconFont);
             }
             DrawText(graphics, shortcut.Name, labelFont, label, AgentTheme.TextPrimary);
             using var dot = new SolidBrush(selected ? SelectedBorder : Color.FromArgb(116, 120, 129));
@@ -426,28 +482,6 @@ internal sealed class GridPreview : Control
                 }
                 break;
         }
-    }
-
-    private static void DrawShortcut(Graphics graphics, DeckShortcut shortcut, Rectangle icon, Font font)
-    {
-        if (shortcut.Icon == "chrome")
-        {
-            using var red = new SolidBrush(Color.FromArgb(232, 76, 65));
-            using var yellow = new SolidBrush(Color.FromArgb(251, 188, 4));
-            using var green = new SolidBrush(Color.FromArgb(52, 168, 83));
-            graphics.FillPie(red, icon, 210, 120);
-            graphics.FillPie(yellow, icon, 330, 120);
-            graphics.FillPie(green, icon, 90, 120);
-            var center = Rectangle.Inflate(icon, -icon.Width / 4, -icon.Height / 4);
-            graphics.FillEllipse(Brushes.White, center);
-            using var blue = new SolidBrush(Color.FromArgb(66, 133, 244));
-            graphics.FillEllipse(blue, Rectangle.Inflate(center, -1, -1));
-            return;
-        }
-
-        var (symbol, color) = AgentTheme.ShortcutIcon(shortcut);
-        DeckPaint.Fill(graphics, icon, Color.FromArgb(35, color), Math.Max(1, icon.Width / 4));
-        DrawText(graphics, symbol, font, icon, color);
     }
 
     private static int Scale(Rectangle phone, int pixels)
