@@ -39,6 +39,10 @@ const int _productivityProfile = 0;
 const int _multimediaProfile = 1;
 const int _systemProfile = 2;
 
+/// Compact storage rows shared by the bounded and scrolling drive layouts.
+const double _driveRowHeight = 68;
+const double _driveRowGap = 8;
+
 class _MediaActionSpec {
   const _MediaActionSpec({
     required this.label,
@@ -507,7 +511,8 @@ class _SystemView extends StatelessWidget {
           final topCardHeight = columnWidth;
           final memY = topCardHeight + gap;
           final count = math.max(1, drives.length);
-          final driveHeight = 44.0 + count * 96 + (count - 1) * 10;
+          final driveHeight =
+              34.0 + count * _driveRowHeight + (count - 1) * _driveRowGap;
 
           return SingleChildScrollView(
             child: Column(
@@ -682,10 +687,10 @@ class _DriveListPanel extends StatelessWidget {
             : null;
         final count = math.max(1, drives.length);
         final rowHeight = boundedHeight == null
-            ? 88.0
-            : ((boundedHeight - 44 - (count - 1) * 10) / count).clamp(
-                84.0,
-                112.0,
+            ? _driveRowHeight
+            : ((boundedHeight - 36 - (count - 1) * _driveRowGap) / count).clamp(
+                60.0,
+                80.0,
               );
 
         final header = Row(
@@ -733,7 +738,7 @@ class _DriveListPanel extends StatelessWidget {
                 : MainAxisSize.max,
             children: [
               header,
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               if (boundedHeight == null) empty else Expanded(child: empty),
             ],
           );
@@ -741,7 +746,7 @@ class _DriveListPanel extends StatelessWidget {
 
         final List<Widget> rows = [
           for (var index = 0; index < drives.length; index++) ...[
-            if (index > 0) const SizedBox(height: 10),
+            if (index > 0) const SizedBox(height: _driveRowGap),
             _DriveRow(height: rowHeight, drive: drives[index], onTap: onTap),
           ],
         ];
@@ -750,7 +755,7 @@ class _DriveListPanel extends StatelessWidget {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
-            children: [header, const SizedBox(height: 10), ...rows],
+            children: [header, const SizedBox(height: 8), ...rows],
           );
         }
 
@@ -758,12 +763,13 @@ class _DriveListPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             header,
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Expanded(
               child: ListView.separated(
                 padding: EdgeInsets.zero,
                 itemCount: drives.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                separatorBuilder: (_, _) =>
+                    const SizedBox(height: _driveRowGap),
                 itemBuilder: (context, index) => _DriveRow(
                   height: rowHeight,
                   drive: drives[index],
@@ -799,29 +805,23 @@ class _DriveRowState extends State<_DriveRow> {
   @override
   Widget build(BuildContext context) {
     final drive = widget.drive;
-    final usedPercent = (drive.usedFraction * 100).round();
-    final title = drive.label.isEmpty
-        ? 'Drive ${drive.name}'
-        : '${drive.name} · ${drive.label}';
+    final title = '${drive.displayLabel} (${drive.name})';
+    final free = formatGigabytes(drive.freeBytes);
+    final total = formatGigabytes(drive.totalBytes);
     final h = widget.height;
-    final iconBox = (h * 0.34).clamp(24.0, 34.0);
-    final titleSize = (h * 0.14).clamp(11.0, 13.5);
-    final smallSize = (h * 0.115).clamp(8.5, 11.0);
-    final valueSize = (h * 0.155).clamp(11.5, 15.5);
-    final barHeight = (h * 0.045).clamp(3.0, 5.0);
-    final small = TextStyle(
+    final titleSize = (h * 0.18).clamp(12.0, 14.0);
+    final detailSize = (h * 0.14).clamp(9.5, 11.5);
+    final barHeight = (h * 0.05).clamp(3.0, 4.5);
+    final detailStyle = TextStyle(
       color: const Color(0xFF8A93A0),
-      fontSize: smallSize,
+      fontSize: detailSize,
       fontWeight: FontWeight.w500,
       height: 1.2,
     );
 
     return Semantics(
       button: true,
-      label:
-          '$title, $usedPercent% used, '
-          '${formatBytes(drive.freeBytes)} available of '
-          '${formatBytes(drive.totalBytes)}',
+      label: '$title, $free available of $total',
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
@@ -833,7 +833,7 @@ class _DriveRowState extends State<_DriveRow> {
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
             height: h,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             decoration: _deckCardDecoration(
               selected: false,
               hovered: _hovered,
@@ -853,69 +853,27 @@ class _DriveRowState extends State<_DriveRow> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: iconBox,
-                              height: iconBox,
-                              decoration: BoxDecoration(
-                                color: _accentBlue.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: _accentBlue.withValues(alpha: 0.28),
-                                ),
-                              ),
-                              child: Icon(
-                                Icons.storage_rounded,
-                                size: iconBox * 0.52,
-                                color: const Color(0xFF9EC5FF),
-                              ),
-                            ),
-                            const SizedBox(width: 11),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: const Color(0xFFF2F4F7),
-                                      fontSize: titleSize,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${formatBytes(drive.freeBytes)} available',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: small,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  '$usedPercent%',
-                                  style: TextStyle(
-                                    color: const Color(0xFF9EC5FF),
-                                    fontSize: valueSize,
-                                    fontWeight: FontWeight.w600,
-                                    height: 1,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text('used', style: small),
-                              ],
-                            ),
-                          ],
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: const Color(0xFFF2F4F7),
+                            fontSize: titleSize,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                        SizedBox(height: (h * 0.06).clamp(3.0, 7.0)),
+                        const SizedBox(height: 2),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            '$free available · $total total',
+                            maxLines: 1,
+                            style: detailStyle,
+                          ),
+                        ),
+                        SizedBox(height: (h * 0.055).clamp(3.0, 6.0)),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(3),
                           child: LinearProgressIndicator(
@@ -928,29 +886,6 @@ class _DriveRowState extends State<_DriveRow> {
                               _accentBlue,
                             ),
                           ),
-                        ),
-                        SizedBox(height: (h * 0.045).clamp(2.0, 6.0)),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${100 - usedPercent}% free',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: small,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                '${formatBytes(drive.totalBytes)} total',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.end,
-                                style: small,
-                              ),
-                            ),
-                          ],
                         ),
                       ],
                     ),

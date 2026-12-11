@@ -110,6 +110,9 @@ void main() {
     expect(find.textContaining('62% of 32.0 GB used'), findsOneWidget);
     expect(find.text('2d 3h'), findsOneWidget);
     expect(find.textContaining('Since Dec 29, 8:37 PM'), findsOneWidget);
+    expect(find.text('Volume label 0 with a long name (C:)'), findsOneWidget);
+    expect(find.text('559 GB available · 931 GB total'), findsOneWidget);
+    expect(find.textContaining('% free'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

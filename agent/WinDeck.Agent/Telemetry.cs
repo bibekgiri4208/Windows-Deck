@@ -164,11 +164,25 @@ internal sealed class TelemetryProvider
                 string label;
                 try
                 {
-                    label = drive.VolumeLabel;
+                    label = drive.VolumeLabel.Trim();
                 }
                 catch (IOException)
                 {
                     label = string.Empty;
+                }
+
+                // Unlabelled volumes (a fresh Windows install leaves C: blank)
+                // would otherwise render as a bare drive letter. Mirror what
+                // Explorer shows for them.
+                if (label.Length == 0)
+                {
+                    label = drive.DriveType switch
+                    {
+                        DriveType.Fixed => "Local Disk",
+                        DriveType.Removable => "Removable Disk",
+                        DriveType.Network => "Network Drive",
+                        _ => "Drive",
+                    };
                 }
 
                 drives.Add(new DriveInfoSnapshot(

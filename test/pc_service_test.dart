@@ -57,6 +57,31 @@ void main() {
     expect(telemetry.primaryGpu?.usagePercent, 61.0);
   });
 
+  test('unlabelled drives use an Explorer-style display name', () {
+    PcDrive drive(String type) => PcDrive(
+      name: 'C:',
+      label: '',
+      type: type,
+      totalBytes: 1000,
+      freeBytes: 500,
+    );
+
+    expect(drive('Fixed').displayLabel, 'Local Disk');
+    expect(drive('Removable').displayLabel, 'Removable Disk');
+    expect(drive('Network').displayLabel, 'Network Drive');
+    expect(drive('Unknown').displayLabel, 'Drive');
+    expect(
+      const PcDrive(
+        name: 'D:',
+        label: '  Data  ',
+        type: 'Fixed',
+        totalBytes: 1000,
+        freeBytes: 500,
+      ).displayLabel,
+      'Data',
+    );
+  });
+
   test('falls back to the integrated GPU when there is no dedicated one', () {
     final telemetry = PcTelemetry.fromJson({
       'gpus': [

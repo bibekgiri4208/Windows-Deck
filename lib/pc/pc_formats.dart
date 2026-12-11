@@ -58,3 +58,14 @@ String formatBootTime(DateTime snapshotTime, int uptimeSeconds) {
   return '${_monthNames[bootedAt.month - 1]} ${bootedAt.day}, '
       '${formatClock(bootedAt)}';
 }
+
+/// Formats a byte count as gigabytes. Unlike [formatBytes] this never switches
+/// to TB, so every drive in the storage list uses the same unit.
+String formatGigabytes(int bytes) {
+  const gigabyte = 1024 * 1024 * 1024;
+  if (bytes <= 0) return '0 GB';
+
+  final value = bytes / gigabyte;
+  final decimals = value >= 100 ? 0 : 1;
+  return '${value.toStringAsFixed(decimals)} GB';
+}

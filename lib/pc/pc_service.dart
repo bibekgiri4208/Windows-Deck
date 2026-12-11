@@ -53,6 +53,20 @@ class PcDrive {
 
   double get usedFraction => totalBytes <= 0 ? 0 : usedBytes / totalBytes;
 
+  /// Friendly drive name: the volume label when one is set, otherwise the same
+  /// placeholder Explorer uses for that drive type.
+  String get displayLabel {
+    final trimmed = label.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+
+    return switch (type.toLowerCase()) {
+      'fixed' => 'Local Disk',
+      'removable' => 'Removable Disk',
+      'network' => 'Network Drive',
+      _ => 'Drive',
+    };
+  }
+
   factory PcDrive.fromJson(Map<String, dynamic> json) {
     return PcDrive(
       name: json['name']?.toString() ?? '',
