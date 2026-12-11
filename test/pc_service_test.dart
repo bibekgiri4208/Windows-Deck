@@ -6,7 +6,22 @@ void main() {
     final telemetry = PcTelemetry.fromJson({
       'machine': 'DESKTOP-TEST',
       'os': 'Microsoft Windows 11',
+      'cpuName': 'AMD Ryzen 7 7800X3D',
       'cpuPercent': 42.5,
+      'gpus': [
+        {
+          'name': 'Intel(R) UHD Graphics',
+          'kind': 'integrated',
+          'usagePercent': 3.2,
+          'dedicatedVideoMemory': 128 * 1024 * 1024,
+        },
+        {
+          'name': 'NVIDIA GeForce RTX 4070',
+          'kind': 'dedicated',
+          'usagePercent': 61.0,
+          'dedicatedVideoMemory': 12 * 1024 * 1024 * 1024,
+        },
+      ],
       'memory': {
         'totalBytes': 32 * 1024 * 1024 * 1024,
         'usedBytes': 8 * 1024 * 1024 * 1024,
@@ -26,22 +41,47 @@ void main() {
     });
 
     expect(telemetry.machine, 'DESKTOP-TEST');
+    expect(telemetry.cpuName, 'AMD Ryzen 7 7800X3D');
     expect(telemetry.cpuPercent, 42.5);
     expect(telemetry.memoryPercent, 25.0);
+    expect(telemetry.memoryAvailableBytes, 24 * 1024 * 1024 * 1024);
     expect(telemetry.uptimeSeconds, 93784);
     expect(telemetry.batteryPercent, 87);
     expect(telemetry.charging, isTrue);
     expect(telemetry.drives, hasLength(1));
     expect(telemetry.drives.single.name, 'C:');
     expect(telemetry.drives.single.freeBytes, 250 * 1000 * 1000 * 1000);
+    expect(telemetry.gpus, hasLength(2));
+    expect(telemetry.primaryGpu?.name, 'NVIDIA GeForce RTX 4070');
+    expect(telemetry.primaryGpu?.isDedicated, isTrue);
+    expect(telemetry.primaryGpu?.usagePercent, 61.0);
+  });
+
+  test('falls back to the integrated GPU when there is no dedicated one', () {
+    final telemetry = PcTelemetry.fromJson({
+      'gpus': [
+        {
+          'name': 'Intel(R) Iris(R) Xe Graphics',
+          'kind': 'integrated',
+          'usagePercent': 12.5,
+        },
+      ],
+    });
+
+    expect(telemetry.primaryGpu?.name, 'Intel(R) Iris(R) Xe Graphics');
+    expect(telemetry.primaryGpu?.isDedicated, isFalse);
+    expect(telemetry.primaryGpu?.usagePercent, 12.5);
   });
 
   test('treats missing telemetry fields as zero', () {
     final telemetry = PcTelemetry.fromJson(const {});
 
     expect(telemetry.machine, 'Windows PC');
+    expect(telemetry.cpuName, '');
     expect(telemetry.cpuPercent, 0);
     expect(telemetry.drives, isEmpty);
+    expect(telemetry.gpus, isEmpty);
+    expect(telemetry.primaryGpu, isNull);
     expect(telemetry.batteryPresent, isFalse);
     expect(telemetry.batteryPercent, isNull);
   });

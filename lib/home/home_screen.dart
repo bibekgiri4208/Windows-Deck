@@ -85,7 +85,10 @@ const List<_MediaActionSpec> _mediaActions = [
 ];
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.pcService});
+
+  /// Optional service override used by tests to inject telemetry.
+  final PcService? pcService;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -110,6 +113,7 @@ class _HomeScreenState extends State<HomeScreen>
   final GlobalKey _stackKey = GlobalKey();
   late final AnimationController _gridEntryController;
   late final PcService _pcService;
+  late final bool _ownsPcService;
   Offset _entryOrigin = Offset.zero;
   bool _pcPanelOpen = false;
 
@@ -121,13 +125,16 @@ class _HomeScreenState extends State<HomeScreen>
       duration: _gridEntryDuration,
       value: 1,
     );
-    _pcService = PcService();
+    _ownsPcService = widget.pcService == null;
+    _pcService = widget.pcService ?? PcService();
   }
 
   @override
   void dispose() {
     _gridEntryController.dispose();
-    _pcService.dispose();
+    if (_ownsPcService) {
+      _pcService.dispose();
+    }
     super.dispose();
   }
 
@@ -149,129 +156,34 @@ class _HomeScreenState extends State<HomeScreen>
     _gridEntryController.forward(from: 0);
   }
 
-  int get _deckItemCount => switch (_selectedProfile) {
-    _productivityProfile => _productivityApps.length,
-    _multimediaProfile => _mediaActions.length,
-    _ => 4 + (_pcService.telemetry?.drives.length ?? 0),
-  };
+  int get _deckItemCount => _selectedProfile == _productivityProfile
+      ? _productivityApps.length
+      : _mediaActions.length;
 
   Widget _deckItem(int index, double width, double height) {
-    switch (_selectedProfile) {
-      case _multimediaProfile:
-        final action = _mediaActions[index];
-        return _DeckActionCard(
-          width: width,
-          height: height,
-          icon: action.icon,
-          label: action.label,
-          enabled: _pcService.isConnected,
-          selected: _selectedApp == index,
-          onTap: () => setState(() => _selectedApp = index),
-          onRun: () => _pcService.media(action.command),
-          onDisabledTap: _openPcPanel,
-        );
-
-      case _systemProfile:
-        return _systemCard(index, width, height);
-
-      default:
-        final app = _productivityApps[index];
-        return _AppCard(
-          app: app,
-          width: width,
-          height: height,
-          selected: _selectedApp == index,
-          onTap: () => setState(() => _selectedApp = index),
-        );
-    }
-  }
-
-  Widget _systemCard(int index, double width, double height) {
-    final telemetry = _pcService.telemetry;
-    final hasData = _pcService.isConnected && telemetry != null;
-    final drives = telemetry?.drives ?? const <PcDrive>[];
-    final fallback = _pcService.isConnected
-        ? 'Waiting for telemetry…'
-        : 'Connect to your PC';
-
-    if (index >= 4) {
-      final driveIndex = index - 4;
-      if (driveIndex < drives.length) {
-        final drive = drives[driveIndex];
-        final used = (drive.totalBytes - drive.freeBytes).clamp(
-          0,
-          drive.totalBytes,
-        );
-
-        return _DeckStatCard(
-          width: width,
-          height: height,
-          icon: Icons.storage_rounded,
-          label: 'Drive ${drive.name}',
-          value: formatBytes(drive.freeBytes),
-          detail: 'free of ${formatBytes(drive.totalBytes)}',
-          progress: drive.totalBytes <= 0 ? null : used / drive.totalBytes,
-          onTap: _openPcPanel,
-        );
-      }
+    if (_selectedProfile == _multimediaProfile) {
+      final action = _mediaActions[index];
+      return _DeckActionCard(
+        width: width,
+        height: height,
+        icon: action.icon,
+        label: action.label,
+        enabled: _pcService.isConnected,
+        selected: _selectedApp == index,
+        onTap: () => setState(() => _selectedApp = index),
+        onRun: () => _pcService.media(action.command),
+        onDisabledTap: _openPcPanel,
+      );
     }
 
-    return switch (index) {
-      0 => _DeckStatCard(
-        width: width,
-        height: height,
-        icon: Icons.memory_rounded,
-        label: 'CPU',
-        value: hasData ? '${telemetry.cpuPercent.round()}%' : '—',
-        detail: hasData ? 'Processor load' : fallback,
-        progress: hasData ? telemetry.cpuPercent / 100 : null,
-        onTap: _openPcPanel,
-      ),
-      1 => _DeckStatCard(
-        width: width,
-        height: height,
-        icon: Icons.developer_board_rounded,
-        label: 'Memory',
-        value: hasData ? '${telemetry.memoryPercent.round()}%' : '—',
-        detail: hasData
-            ? '${formatBytes(telemetry.memoryUsedBytes)} of '
-                  '${formatBytes(telemetry.memoryTotalBytes)}'
-            : fallback,
-        progress: hasData ? telemetry.memoryPercent / 100 : null,
-        onTap: _openPcPanel,
-      ),
-      2 => _DeckStatCard(
-        width: width,
-        height: height,
-        icon: Icons.schedule_rounded,
-        label: 'Uptime',
-        value: hasData ? formatUptime(telemetry.uptimeSeconds) : '—',
-        detail: hasData ? 'Since the last boot' : fallback,
-        onTap: _openPcPanel,
-      ),
-      _ => _DeckStatCard(
-        width: width,
-        height: height,
-        icon: telemetry?.batteryPresent == true
-            ? Icons.battery_charging_full_rounded
-            : Icons.power_rounded,
-        label: 'Power',
-        value: !hasData
-            ? '—'
-            : telemetry.batteryPresent
-            ? '${telemetry.batteryPercent ?? '--'}%'
-            : 'AC',
-        detail: !hasData
-            ? fallback
-            : telemetry.batteryPresent
-            ? (telemetry.charging ? 'Charging' : 'On battery')
-            : 'Desktop power',
-        progress: hasData && telemetry.batteryPresent
-            ? (telemetry.batteryPercent ?? 0) / 100
-            : null,
-        onTap: _openPcPanel,
-      ),
-    };
+    final app = _productivityApps[index];
+    return _AppCard(
+      app: app,
+      width: width,
+      height: height,
+      selected: _selectedApp == index,
+      onTap: () => setState(() => _selectedApp = index),
+    );
   }
 
   @override
@@ -338,6 +250,21 @@ class _HomeScreenState extends State<HomeScreen>
                           child: AnimatedBuilder(
                             animation: _pcService,
                             builder: (context, _) {
+                              if (_selectedProfile == _systemProfile) {
+                                return SizedBox(
+                                  width: gridWidth,
+                                  height: availableHeight,
+                                  child: _SystemView(
+                                    service: _pcService,
+                                    onConnect: _openPcPanel,
+                                    entranceController: _gridEntryController,
+                                    entryOrigin: _entryOrigin,
+                                    contentInset: contentInset,
+                                    topBarClearance: topBarClearance,
+                                  ),
+                                );
+                              }
+
                               final itemCount = _deckItemCount;
                               final rows = math.max(
                                 1,
@@ -454,6 +381,617 @@ class _HomeScreenState extends State<HomeScreen>
               },
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SystemView extends StatelessWidget {
+  const _SystemView({
+    required this.service,
+    required this.onConnect,
+    required this.entranceController,
+    required this.entryOrigin,
+    required this.contentInset,
+    required this.topBarClearance,
+  });
+
+  final PcService service;
+  final VoidCallback onConnect;
+  final Animation<double> entranceController;
+  final Offset entryOrigin;
+  final double contentInset;
+  final double topBarClearance;
+
+  @override
+  Widget build(BuildContext context) {
+    final telemetry = service.telemetry;
+    final connected = service.isConnected;
+    final hasData = connected && telemetry != null;
+    final gpu = telemetry?.primaryGpu;
+
+    final cpuName = hasData && telemetry.cpuName.isNotEmpty
+        ? telemetry.cpuName
+        : (connected ? 'Waiting for telemetry…' : 'Connect to your PC');
+    final gpuName = hasData
+        ? (gpu?.name ?? 'No GPU detected')
+        : (connected ? 'Waiting for GPU telemetry…' : 'Connect to your PC');
+    final memoryPercent = telemetry?.memoryPercent ?? 0;
+    final offlineHint = connected
+        ? 'Waiting for telemetry…'
+        : 'Connect to your PC';
+    final memoryDetail = hasData
+        ? '${formatBytes(telemetry.memoryAvailableBytes)} available\n'
+              '${formatBytes(telemetry.memoryTotalBytes)} total'
+        : offlineHint;
+
+    Widget cpuCard(double width, double height) => _DeckGraphCard(
+      width: width,
+      height: height,
+      icon: Icons.memory_rounded,
+      label: 'CPU',
+      subtitle: cpuName,
+      value: hasData ? '${telemetry.cpuPercent.round()}%' : '—',
+      detail: 'Last 45 s',
+      history: hasData ? service.cpuHistory : const <double>[],
+      onTap: onConnect,
+    );
+
+    Widget gpuCard(double width, double height) => _DeckGraphCard(
+      width: width,
+      height: height,
+      icon: Icons.developer_board_rounded,
+      label: 'GPU',
+      subtitle: gpuName,
+      value: hasData && gpu != null ? '${gpu.usagePercent.round()}%' : '—',
+      detail: hasData && gpu != null
+          ? (gpu.isDedicated ? 'Dedicated GPU' : 'Integrated GPU')
+          : '',
+      history: hasData && gpu != null ? service.gpuHistory : const <double>[],
+      onTap: onConnect,
+    );
+
+    Widget memoryCard(double width, double height) => _DeckStatCard(
+      width: width,
+      height: height,
+      icon: Icons.memory_outlined,
+      label: 'Memory',
+      value: hasData ? '${memoryPercent.round()}%' : '—',
+      detail: memoryDetail,
+      progress: hasData ? memoryPercent / 100 : null,
+      progressColor: _accentBlue,
+      onTap: onConnect,
+    );
+
+    Widget uptimeCard(double width, double height) => _DeckStatCard(
+      width: width,
+      height: height,
+      icon: Icons.schedule_rounded,
+      label: 'Uptime',
+      value: hasData ? formatUptime(telemetry.uptimeSeconds) : '—',
+      detail: hasData ? 'Since the last boot' : offlineHint,
+      onTap: onConnect,
+    );
+
+    final drives = telemetry?.drives ?? const <PcDrive>[];
+
+    // Each tile flies in from the active profile button, matching the app grid.
+    Widget entrance(Widget child, double x, double y, double w, double h) {
+      return _AppEntrance(
+        controller: entranceController,
+        origin: entryOrigin,
+        center: Offset(contentInset + x + w / 2, topBarClearance + y + h / 2),
+        cardSize: Size(w, h),
+        child: child,
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final height = constraints.maxHeight;
+        final gap = width >= 820 ? 18.0 : 12.0;
+        final wide = width >= 540 && height >= 240;
+
+        if (!wide) {
+          final memHeight = math.min(116.0, math.max(104.0, height * 0.3));
+          final columnWidth = (width - gap) / 2;
+          final topCardHeight = columnWidth;
+          final memY = topCardHeight + gap;
+          final count = math.max(1, drives.length);
+          final driveHeight = 44.0 + count * 96 + (count - 1) * 10;
+
+          return SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: topCardHeight,
+                  child: Row(
+                    children: [
+                      entrance(
+                        cpuCard(columnWidth, topCardHeight),
+                        0,
+                        0,
+                        columnWidth,
+                        topCardHeight,
+                      ),
+                      SizedBox(width: gap),
+                      entrance(
+                        gpuCard(columnWidth, topCardHeight),
+                        columnWidth + gap,
+                        0,
+                        columnWidth,
+                        topCardHeight,
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: gap),
+                SizedBox(
+                  height: memHeight,
+                  child: Row(
+                    children: [
+                      entrance(
+                        memoryCard(columnWidth, memHeight),
+                        0,
+                        memY,
+                        columnWidth,
+                        memHeight,
+                      ),
+                      SizedBox(width: gap),
+                      entrance(
+                        uptimeCard(columnWidth, memHeight),
+                        columnWidth + gap,
+                        memY,
+                        columnWidth,
+                        memHeight,
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: gap),
+                entrance(
+                  _DriveListPanel(
+                    drives: drives,
+                    connected: connected,
+                    onTap: onConnect,
+                  ),
+                  0,
+                  memY + memHeight + gap,
+                  width,
+                  driveHeight,
+                ),
+              ],
+            ),
+          );
+        }
+
+        final driveWidth = ((width - gap) * 0.38).clamp(190.0, 420.0);
+        final leftWidth = width - gap - driveWidth;
+        final memHeight = (height * 0.27).clamp(104.0, 152.0);
+        final topHeight = math.max(100.0, height - gap - memHeight);
+        // CPU/GPU share the same two columns as memory/uptime so every vertical
+        // grid line matches across both rows.
+        final columnWidth = (leftWidth - gap) / 2;
+        final memY = topHeight + gap;
+
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: leftWidth,
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: topHeight,
+                    child: Row(
+                      children: [
+                        entrance(
+                          cpuCard(columnWidth, topHeight),
+                          0,
+                          0,
+                          columnWidth,
+                          topHeight,
+                        ),
+                        SizedBox(width: gap),
+                        entrance(
+                          gpuCard(columnWidth, topHeight),
+                          columnWidth + gap,
+                          0,
+                          columnWidth,
+                          topHeight,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: gap),
+                  SizedBox(
+                    height: memHeight,
+                    child: Row(
+                      children: [
+                        entrance(
+                          memoryCard(columnWidth, memHeight),
+                          0,
+                          memY,
+                          columnWidth,
+                          memHeight,
+                        ),
+                        SizedBox(width: gap),
+                        entrance(
+                          uptimeCard(columnWidth, memHeight),
+                          columnWidth + gap,
+                          memY,
+                          columnWidth,
+                          memHeight,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(width: gap),
+            SizedBox(
+              width: driveWidth,
+              height: height,
+              child: entrance(
+                _DriveListPanel(
+                  drives: drives,
+                  connected: connected,
+                  onTap: onConnect,
+                ),
+                leftWidth + gap,
+                0,
+                driveWidth,
+                height,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _DriveListPanel extends StatelessWidget {
+  const _DriveListPanel({
+    required this.drives,
+    required this.connected,
+    required this.onTap,
+  });
+
+  final List<PcDrive> drives;
+  final bool connected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final boundedHeight = constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : null;
+        final count = math.max(1, drives.length);
+        final rowHeight = boundedHeight == null
+            ? 88.0
+            : ((boundedHeight - 44 - (count - 1) * 10) / count).clamp(
+                84.0,
+                112.0,
+              );
+
+        final header = Row(
+          children: [
+            const Icon(
+              Icons.storage_rounded,
+              size: 16,
+              color: Color(0xFF9EC5FF),
+            ),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'STORAGE',
+                style: TextStyle(
+                  color: Color(0xFF9AA1AC),
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.8,
+                ),
+              ),
+            ),
+            if (drives.isNotEmpty)
+              Text(
+                '${drives.length} ${drives.length == 1 ? 'drive' : 'drives'}',
+                style: const TextStyle(
+                  color: Color(0xFF6E7683),
+                  fontSize: 10,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+          ],
+        );
+
+        final Widget empty = _DriveEmpty(
+          message: connected
+              ? 'No drives reported yet'
+              : 'Connect to your PC to see storage',
+        );
+
+        if (!connected || drives.isEmpty) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: boundedHeight == null
+                ? MainAxisSize.min
+                : MainAxisSize.max,
+            children: [
+              header,
+              const SizedBox(height: 10),
+              if (boundedHeight == null) empty else Expanded(child: empty),
+            ],
+          );
+        }
+
+        final List<Widget> rows = [
+          for (var index = 0; index < drives.length; index++) ...[
+            if (index > 0) const SizedBox(height: 10),
+            _DriveRow(height: rowHeight, drive: drives[index], onTap: onTap),
+          ],
+        ];
+
+        if (boundedHeight == null) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [header, const SizedBox(height: 10), ...rows],
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            header,
+            const SizedBox(height: 10),
+            Expanded(
+              child: ListView.separated(
+                padding: EdgeInsets.zero,
+                itemCount: drives.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                itemBuilder: (context, index) => _DriveRow(
+                  height: rowHeight,
+                  drive: drives[index],
+                  onTap: onTap,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _DriveRow extends StatefulWidget {
+  const _DriveRow({
+    required this.height,
+    required this.drive,
+    required this.onTap,
+  });
+
+  final double height;
+  final PcDrive drive;
+  final VoidCallback onTap;
+
+  @override
+  State<_DriveRow> createState() => _DriveRowState();
+}
+
+class _DriveRowState extends State<_DriveRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final drive = widget.drive;
+    final usedPercent = (drive.usedFraction * 100).round();
+    final title = drive.label.isEmpty
+        ? 'Drive ${drive.name}'
+        : '${drive.name} · ${drive.label}';
+    final h = widget.height;
+    final iconBox = (h * 0.34).clamp(24.0, 34.0);
+    final titleSize = (h * 0.14).clamp(11.0, 13.5);
+    final smallSize = (h * 0.115).clamp(8.5, 11.0);
+    final valueSize = (h * 0.155).clamp(11.5, 15.5);
+    final barHeight = (h * 0.045).clamp(3.0, 5.0);
+    final small = TextStyle(
+      color: const Color(0xFF8A93A0),
+      fontSize: smallSize,
+      fontWeight: FontWeight.w500,
+      height: 1.2,
+    );
+
+    return Semantics(
+      button: true,
+      label:
+          '$title, $usedPercent% used, '
+          '${formatBytes(drive.freeBytes)} available of '
+          '${formatBytes(drive.totalBytes)}',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            height: h,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: _deckCardDecoration(
+              selected: false,
+              hovered: _hovered,
+              radius: 16,
+            ),
+            // Scale the whole row content down instead of letting it overflow
+            // when the panel is short or the phone uses larger text.
+            child: LayoutBuilder(
+              builder: (context, inner) => MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.25,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: inner.maxWidth,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: iconBox,
+                              height: iconBox,
+                              decoration: BoxDecoration(
+                                color: _accentBlue.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: _accentBlue.withValues(alpha: 0.28),
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.storage_rounded,
+                                size: iconBox * 0.52,
+                                color: const Color(0xFF9EC5FF),
+                              ),
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: const Color(0xFFF2F4F7),
+                                      fontSize: titleSize,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${formatBytes(drive.freeBytes)} available',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: small,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  '$usedPercent%',
+                                  style: TextStyle(
+                                    color: const Color(0xFF9EC5FF),
+                                    fontSize: valueSize,
+                                    fontWeight: FontWeight.w600,
+                                    height: 1,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text('used', style: small),
+                              ],
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: (h * 0.06).clamp(3.0, 7.0)),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(
+                            value: drive.usedFraction.clamp(0.0, 1.0),
+                            minHeight: barHeight,
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.07,
+                            ),
+                            valueColor: const AlwaysStoppedAnimation<Color>(
+                              _accentBlue,
+                            ),
+                          ),
+                        ),
+                        SizedBox(height: (h * 0.045).clamp(2.0, 6.0)),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${100 - usedPercent}% free',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: small,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '${formatBytes(drive.totalBytes)} total',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.end,
+                                style: small,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DriveEmpty extends StatelessWidget {
+  const _DriveEmpty({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: _deckCardDecoration(
+        selected: false,
+        hovered: false,
+        radius: 16,
+      ),
+      padding: const EdgeInsets.all(18),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.storage_rounded,
+              size: 26,
+              color: Color(0xFF6E7683),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFF7E8792),
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1056,6 +1594,7 @@ BoxDecoration _deckCardDecoration({
   required bool selected,
   required bool hovered,
   bool enabled = true,
+  double radius = 24,
 }) {
   final active = selected && enabled;
   return BoxDecoration(
@@ -1068,7 +1607,7 @@ BoxDecoration _deckCardDecoration({
           ? const [Color(0xFF22262C), Color(0xFF16181C)]
           : const [Color(0xFF1F2226), Color(0xFF15171A)],
     ),
-    borderRadius: BorderRadius.circular(24),
+    borderRadius: BorderRadius.circular(radius),
     border: Border.all(
       color: active
           ? const Color(0xFF2F8BFF)
@@ -1203,74 +1742,77 @@ class _DeckActionCardState extends State<_DeckActionCard> {
                   hovered: _hovered,
                   enabled: enabled,
                 ),
-                child: compact
-                    ? Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: widget.width * 0.08,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              widget.icon,
-                              size: iconSize,
-                              color: const Color(0xFFEAF2FF),
-                            ),
-                            SizedBox(width: widget.width * 0.05),
-                            Flexible(
-                              child: Text(
+                child: MediaQuery.withClampedTextScaling(
+                  maxScaleFactor: 1.2,
+                  child: compact
+                      ? Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: widget.width * 0.08,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                widget.icon,
+                                size: iconSize,
+                                color: const Color(0xFFEAF2FF),
+                              ),
+                              SizedBox(width: widget.width * 0.05),
+                              Flexible(
+                                child: Text(
+                                  widget.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: const Color(0xFFF5F5F6),
+                                    fontSize: labelSize,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: widget.width * 0.08,
+                            vertical: widget.height * 0.1,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                widget.icon,
+                                size: iconSize,
+                                color: const Color(0xFFEAF2FF),
+                              ),
+                              SizedBox(height: widget.height * 0.06),
+                              Text(
                                 widget.label,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
                                 style: TextStyle(
                                   color: const Color(0xFFF5F5F6),
                                   fontSize: labelSize,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                      )
-                    : Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: widget.width * 0.08,
-                          vertical: widget.height * 0.1,
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              widget.icon,
-                              size: iconSize,
-                              color: const Color(0xFFEAF2FF),
-                            ),
-                            SizedBox(height: widget.height * 0.06),
-                            Text(
-                              widget.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: const Color(0xFFF5F5F6),
-                                fontSize: labelSize,
-                                fontWeight: FontWeight.w600,
+                              SizedBox(height: widget.height * 0.03),
+                              Text(
+                                enabled ? 'Tap to send' : 'Connect to use',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: const Color(0xFF7E8792),
+                                  fontSize: (labelSize * 0.78).clamp(8.0, 12.0),
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
-                            ),
-                            SizedBox(height: widget.height * 0.03),
-                            Text(
-                              enabled ? 'Tap to send' : 'Connect to use',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: const Color(0xFF7E8792),
-                                fontSize: (labelSize * 0.78).clamp(8.0, 12.0),
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
+                ),
               ),
             ),
           ),
@@ -1291,6 +1833,7 @@ class _DeckStatCard extends StatefulWidget {
     required this.detail,
     required this.onTap,
     this.progress,
+    this.progressColor,
   });
 
   final double width;
@@ -1300,6 +1843,7 @@ class _DeckStatCard extends StatefulWidget {
   final String value;
   final String detail;
   final double? progress;
+  final Color? progressColor;
   final VoidCallback onTap;
 
   @override
@@ -1333,130 +1877,432 @@ class _DeckStatCardState extends State<_DeckStatCard> {
             width: widget.width,
             height: widget.height,
             decoration: _deckCardDecoration(selected: false, hovered: _hovered),
-            child: compact
-                ? Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: widget.width * 0.08,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          widget.icon,
-                          size: iconSize,
-                          color: const Color(0xFF9EC5FF),
-                        ),
-                        SizedBox(width: widget.width * 0.05),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                widget.label.toUpperCase(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: const Color(0xFF9AA1AC),
-                                  fontSize: labelSize,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 0.5,
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.2,
+              child: compact
+                  ? Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: widget.width * 0.08,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            widget.icon,
+                            size: iconSize,
+                            color: const Color(0xFF9EC5FF),
+                          ),
+                          SizedBox(width: widget.width * 0.05),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  widget.label.toUpperCase(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: const Color(0xFF9AA1AC),
+                                    fontSize: labelSize,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0.5,
+                                  ),
                                 ),
+                                Text(
+                                  widget.value,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: const Color(0xFFF5F5F6),
+                                    fontSize: valueSize,
+                                    fontWeight: FontWeight.w600,
+                                    height: 1.15,
+                                  ),
+                                ),
+                                if (widget.progress != null) ...[
+                                  const SizedBox(height: 3),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(2),
+                                    child: LinearProgressIndicator(
+                                      value: widget.progress!.clamp(0.0, 1.0),
+                                      minHeight: 3,
+                                      backgroundColor: Colors.white.withValues(
+                                        alpha: 0.08,
+                                      ),
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        widget.progressColor ??
+                                            _progressColor(widget.progress!),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: widget.width * 0.08,
+                        vertical: widget.height * 0.1,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                widget.icon,
+                                size: iconSize,
+                                color: const Color(0xFF9EC5FF),
                               ),
-                              Text(
-                                widget.value,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: const Color(0xFFF5F5F6),
-                                  fontSize: valueSize,
-                                  fontWeight: FontWeight.w600,
-                                  height: 1.15,
+                              SizedBox(width: widget.width * 0.04),
+                              Expanded(
+                                child: Text(
+                                  widget.label.toUpperCase(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: const Color(0xFF9AA1AC),
+                                    fontSize: labelSize,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0.5,
+                                  ),
                                 ),
                               ),
                             ],
                           ),
-                        ),
-                      ],
-                    ),
-                  )
-                : Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: widget.width * 0.08,
-                      vertical: widget.height * 0.1,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              widget.icon,
-                              size: iconSize,
-                              color: const Color(0xFF9EC5FF),
+                          const Spacer(),
+                          Text(
+                            widget.value,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: const Color(0xFFF5F5F6),
+                              fontSize: valueSize,
+                              fontWeight: FontWeight.w600,
+                              height: 1.1,
                             ),
-                            SizedBox(width: widget.width * 0.04),
-                            Expanded(
-                              child: Text(
-                                widget.label.toUpperCase(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: const Color(0xFF9AA1AC),
-                                  fontSize: labelSize,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 0.5,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.detail,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: const Color(0xFF7E8792),
+                              fontSize: detailSize,
+                              fontWeight: FontWeight.w500,
+                              height: 1.3,
+                            ),
+                          ),
+                          if (widget.progress != null) ...[
+                            SizedBox(height: widget.height * 0.06),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(3),
+                              child: LinearProgressIndicator(
+                                value: widget.progress!.clamp(0.0, 1.0),
+                                minHeight: 4,
+                                backgroundColor: Colors.white.withValues(
+                                  alpha: 0.08,
+                                ),
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  widget.progressColor ??
+                                      _progressColor(widget.progress!),
                                 ),
                               ),
                             ),
                           ],
-                        ),
-                        const Spacer(),
-                        Text(
-                          widget.value,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: const Color(0xFFF5F5F6),
-                            fontSize: valueSize,
-                            fontWeight: FontWeight.w600,
-                            height: 1.1,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          widget.detail,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: const Color(0xFF7E8792),
-                            fontSize: detailSize,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        if (widget.progress != null) ...[
-                          SizedBox(height: widget.height * 0.06),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(3),
-                            child: LinearProgressIndicator(
-                              value: widget.progress!.clamp(0.0, 1.0),
-                              minHeight: 4,
-                              backgroundColor: Colors.white.withValues(
-                                alpha: 0.08,
-                              ),
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                _progressColor(widget.progress!),
-                              ),
-                            ),
-                          ),
                         ],
-                      ],
+                      ),
                     ),
-                  ),
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// A deck tile that shows a live metric with a rolling history graph.
+class _DeckGraphCard extends StatefulWidget {
+  const _DeckGraphCard({
+    required this.width,
+    required this.height,
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.detail,
+    required this.history,
+    required this.onTap,
+    this.subtitle = '',
+  });
+
+  final double width;
+  final double height;
+  final IconData icon;
+  final String label;
+  final String value;
+  final String detail;
+  final List<double> history;
+  final VoidCallback onTap;
+  final String subtitle;
+
+  @override
+  State<_DeckGraphCard> createState() => _DeckGraphCardState();
+}
+
+class _DeckGraphCardState extends State<_DeckGraphCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final h = widget.height;
+    final w = widget.width;
+    final compact = h < 96;
+    final labelSize = (h * 0.075).clamp(8.0, 12.0);
+    final subtitleSize = (h * 0.062).clamp(8.5, 12.5);
+    final valueSize = (h * 0.2).clamp(14.0, 44.0);
+    final detailSize = (h * 0.057).clamp(7.5, 11.0);
+    final iconSize = (h * 0.14).clamp(12.0, 24.0);
+    final padding = EdgeInsets.symmetric(
+      horizontal: w * 0.08,
+      vertical: h * 0.09,
+    );
+
+    final labelText = Text(
+      widget.label.toUpperCase(),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: const Color(0xFF9AA1AC),
+        fontSize: labelSize,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.5,
+      ),
+    );
+    final valueText = Text(
+      widget.value,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: const Color(0xFFF5F5F6),
+        fontSize: valueSize,
+        fontWeight: FontWeight.w600,
+        height: 1.05,
+      ),
+    );
+    final detailText = Text(
+      widget.detail,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.right,
+      style: TextStyle(
+        color: const Color(0xFF7E8792),
+        fontSize: detailSize,
+        fontWeight: FontWeight.w500,
+      ),
+    );
+    final subtitleText = Text(
+      widget.subtitle,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: const Color(0xFFB4BBC5),
+        fontSize: subtitleSize,
+        fontWeight: FontWeight.w500,
+        height: 1.22,
+      ),
+    );
+    final iconWidget = Icon(
+      widget.icon,
+      size: iconSize,
+      color: const Color(0xFF9EC5FF),
+    );
+
+    final Widget body;
+    if (compact) {
+      body = Padding(
+        padding: padding,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            iconWidget,
+            SizedBox(width: w * 0.04),
+            Expanded(
+              flex: 4,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [labelText, valueText],
+              ),
+            ),
+            SizedBox(width: w * 0.04),
+            Expanded(flex: 5, child: _Sparkline(values: widget.history)),
+          ],
+        ),
+      );
+    } else {
+      body = Padding(
+        padding: padding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                iconWidget,
+                SizedBox(width: w * 0.04),
+                Expanded(child: labelText),
+              ],
+            ),
+            if (widget.subtitle.isNotEmpty) ...[
+              SizedBox(height: h * 0.03),
+              subtitleText,
+            ],
+            SizedBox(height: h * 0.04),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                valueText,
+                SizedBox(width: w * 0.03),
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: valueSize * 0.08),
+                    child: detailText,
+                  ),
+                ),
+              ],
+            ),
+            SizedBox(height: h * 0.045),
+            Expanded(child: _Sparkline(values: widget.history)),
+          ],
+        ),
+      );
+    }
+
+    return Semantics(
+      button: true,
+      label: '${widget.label} ${widget.value}',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            width: w,
+            height: h,
+            decoration: _deckCardDecoration(selected: false, hovered: _hovered),
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.2,
+              child: body,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Sparkline extends StatelessWidget {
+  const _Sparkline({required this.values});
+
+  final List<double> values;
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: _SparklinePainter(values: values),
+        size: Size.infinite,
+      ),
+    );
+  }
+}
+
+class _SparklinePainter extends CustomPainter {
+  const _SparklinePainter({required this.values});
+
+  final List<double> values;
+
+  static const Color _lineColor = Color(0xFF5AA2FF);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+
+    final grid = Paint()
+      ..strokeWidth = 1
+      ..color = Colors.white.withValues(alpha: 0.055);
+    for (final fraction in const [0.25, 0.5, 0.75]) {
+      final y = size.height * fraction;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
+    }
+
+    if (values.isEmpty) return;
+
+    final step = values.length > 1 ? size.width / (values.length - 1) : 0.0;
+
+    Offset pointAt(int index) {
+      final percent = values[index].clamp(0.0, 100.0) / 100;
+      return Offset(
+        values.length > 1 ? index * step : size.width,
+        size.height - percent * size.height,
+      );
+    }
+
+    final first = pointAt(0);
+    final last = pointAt(values.length - 1);
+
+    final line = Path()..moveTo(first.dx, first.dy);
+    for (var index = 1; index < values.length; index++) {
+      final previous = pointAt(index - 1);
+      final current = pointAt(index);
+      final mid = Offset(
+        (previous.dx + current.dx) / 2,
+        (previous.dy + current.dy) / 2,
+      );
+      line.quadraticBezierTo(previous.dx, previous.dy, mid.dx, mid.dy);
+    }
+    line.lineTo(last.dx, last.dy);
+
+    final fill = Path.from(line)
+      ..lineTo(last.dx, size.height)
+      ..lineTo(first.dx, size.height)
+      ..close();
+    final fillPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          _lineColor.withValues(alpha: 0.3),
+          _lineColor.withValues(alpha: 0.02),
+        ],
+      ).createShader(Offset.zero & size);
+    canvas.drawPath(fill, fillPaint);
+
+    final linePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = _lineColor;
+    canvas.drawPath(line, linePaint);
+
+    canvas.drawCircle(
+      last,
+      5,
+      Paint()..color = _lineColor.withValues(alpha: 0.2),
+    );
+    canvas.drawCircle(last, 2.4, Paint()..color = _lineColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SparklinePainter oldDelegate) => true;
 }
 
 Color _progressColor(double value) {

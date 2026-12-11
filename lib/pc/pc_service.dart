@@ -64,17 +64,45 @@ class PcDrive {
   }
 }
 
+/// One GPU reported by the agent.
+class PcGpu {
+  const PcGpu({
+    required this.name,
+    required this.kind,
+    required this.usagePercent,
+    required this.dedicatedVideoMemory,
+  });
+
+  final String name;
+  final String kind;
+  final double usagePercent;
+  final int dedicatedVideoMemory;
+
+  bool get isDedicated => kind.toLowerCase() == 'dedicated';
+
+  factory PcGpu.fromJson(Map<String, dynamic> json) {
+    return PcGpu(
+      name: json['name']?.toString() ?? 'GPU',
+      kind: json['kind']?.toString() ?? 'integrated',
+      usagePercent: _asDouble(json['usagePercent']).clamp(0, 100),
+      dedicatedVideoMemory: _asInt(json['dedicatedVideoMemory']),
+    );
+  }
+}
+
 /// Snapshot pushed by the agent on the `telemetry` event.
 class PcTelemetry {
   const PcTelemetry({
     required this.machine,
     required this.os,
+    required this.cpuName,
     required this.cpuPercent,
     required this.memoryPercent,
     required this.memoryUsedBytes,
     required this.memoryTotalBytes,
     required this.uptimeSeconds,
     required this.drives,
+    required this.gpus,
     required this.batteryPresent,
     required this.batteryPercent,
     required this.charging,
@@ -83,16 +111,31 @@ class PcTelemetry {
 
   final String machine;
   final String os;
+  final String cpuName;
   final double cpuPercent;
   final double memoryPercent;
   final int memoryUsedBytes;
   final int memoryTotalBytes;
   final int uptimeSeconds;
   final List<PcDrive> drives;
+  final List<PcGpu> gpus;
   final bool batteryPresent;
   final int? batteryPercent;
   final bool charging;
   final DateTime receivedAt;
+
+  int get memoryAvailableBytes =>
+      (memoryTotalBytes - memoryUsedBytes).clamp(0, memoryTotalBytes);
+
+  /// The GPU shown on the System dashboard: prefer a dedicated card, and fall
+  /// back to the integrated adapter when the machine only has one.
+  PcGpu? get primaryGpu {
+    if (gpus.isEmpty) return null;
+    for (final gpu in gpus) {
+      if (gpu.isDedicated) return gpu;
+    }
+    return gpus.first;
+  }
 
   factory PcTelemetry.fromJson(Map<String, dynamic> json) {
     final memory = _asMap(json['memory']);
@@ -101,18 +144,24 @@ class PcTelemetry {
         .whereType<Map>()
         .map((drive) => PcDrive.fromJson(drive.cast<String, dynamic>()))
         .toList(growable: false);
+    final gpus = (json['gpus'] as List? ?? const [])
+        .whereType<Map>()
+        .map((gpu) => PcGpu.fromJson(gpu.cast<String, dynamic>()))
+        .toList(growable: false);
 
     final batteryPercent = _asNullableInt(battery['percent']);
 
     return PcTelemetry(
       machine: json['machine']?.toString() ?? 'Windows PC',
       os: json['os']?.toString() ?? '',
+      cpuName: json['cpuName']?.toString() ?? '',
       cpuPercent: _asDouble(json['cpuPercent']).clamp(0, 100),
       memoryPercent: _asDouble(memory['usedPercent']).clamp(0, 100),
       memoryUsedBytes: _asInt(memory['usedBytes']),
       memoryTotalBytes: _asInt(memory['totalBytes']),
       uptimeSeconds: _asInt(json['uptimeSeconds']),
       drives: drives,
+      gpus: gpus,
       batteryPresent: battery['present'] == true,
       batteryPercent: batteryPercent,
       charging: battery['charging'] == true,
@@ -131,6 +180,7 @@ class PcService extends ChangeNotifier {
 
   static const int discoveryPort = 47801;
   static const int defaultPort = 47800;
+  static const int _historyLength = 45;
   static const String _keyHost = 'pc.host';
   static const String _keyPort = 'pc.port';
   static const String _keyName = 'pc.name';
@@ -139,6 +189,9 @@ class PcService extends ChangeNotifier {
   final Duration _discoveryWindow;
   final List<PcDevice> _devices = [];
   final Map<String, Completer<Map<String, dynamic>?>> _pending = {};
+  final List<double> _cpuHistory = <double>[];
+  final List<double> _memoryHistory = <double>[];
+  final List<double> _gpuHistory = <double>[];
 
   PcConnectionState _state = PcConnectionState.idle;
   PcDevice? _device;
@@ -160,9 +213,26 @@ class PcService extends ChangeNotifier {
   PcDevice? get device => _device;
   PcDevice? get savedDevice => _savedDevice;
   PcTelemetry? get telemetry => _telemetry;
+  List<double> get cpuHistory => List.unmodifiable(_cpuHistory);
+  List<double> get memoryHistory => List.unmodifiable(_memoryHistory);
+  List<double> get gpuHistory => List.unmodifiable(_gpuHistory);
   String? get error => _error;
   bool get isConnected => _state == PcConnectionState.connected;
   bool get isDiscovering => _state == PcConnectionState.discovering;
+
+  /// Feeds a telemetry snapshot as if the agent had just sent it. Used by
+  /// widget tests to render the connected System dashboard without a PC.
+  @visibleForTesting
+  void debugApplyTelemetry(PcTelemetry telemetry) {
+    _state = PcConnectionState.connected;
+    _device ??= const PcDevice(
+      name: 'Test PC',
+      host: '127.0.0.1',
+      port: defaultPort,
+    );
+    _applyTelemetry(telemetry);
+    _notify();
+  }
 
   /// Reads the last successful pairing from local storage.
   Future<void> restoreSaved() async {
@@ -263,7 +333,7 @@ class PcService extends ChangeNotifier {
     await _teardownSocket();
     _device = target;
     _error = null;
-    _telemetry = null;
+    _clearTelemetry();
     _setState(PcConnectionState.connecting);
 
     try {
@@ -288,7 +358,7 @@ class PcService extends ChangeNotifier {
         final authenticated = await _authenticate(token);
         if (authenticated) {
           _token = token;
-          _telemetry = null;
+          _clearTelemetry();
           _setState(PcConnectionState.connected);
           _subscribeTelemetry();
           return true;
@@ -402,7 +472,7 @@ class PcService extends ChangeNotifier {
 
   Future<void> disconnect() async {
     await _teardownSocket();
-    _telemetry = null;
+    _clearTelemetry();
     _error = null;
     _setState(PcConnectionState.idle);
   }
@@ -543,7 +613,9 @@ class PcService extends ChangeNotifier {
         if (message['event'] == 'telemetry') {
           final payload = message['payload'];
           if (payload is Map) {
-            _telemetry = PcTelemetry.fromJson(payload.cast<String, dynamic>());
+            _applyTelemetry(
+              PcTelemetry.fromJson(payload.cast<String, dynamic>()),
+            );
             _notify();
           }
         }
@@ -558,7 +630,7 @@ class PcService extends ChangeNotifier {
 
     _socket = null;
     _socketSubscription = null;
-    _telemetry = null;
+    _clearTelemetry();
     _completePending();
 
     if (_state != PcConnectionState.idle) {
@@ -576,6 +648,26 @@ class PcService extends ChangeNotifier {
     } on StateError {
       // Socket closed between the check and the write.
     }
+  }
+
+  void _applyTelemetry(PcTelemetry telemetry) {
+    _telemetry = telemetry;
+
+    void record(List<double> history, double percent) {
+      history.add(percent.clamp(0, 100).toDouble());
+      if (history.length > _historyLength) history.removeAt(0);
+    }
+
+    record(_cpuHistory, telemetry.cpuPercent);
+    record(_memoryHistory, telemetry.memoryPercent);
+    record(_gpuHistory, telemetry.primaryGpu?.usagePercent ?? 0);
+  }
+
+  void _clearTelemetry() {
+    _telemetry = null;
+    _cpuHistory.clear();
+    _memoryHistory.clear();
+    _gpuHistory.clear();
   }
 
   void _subscribeTelemetry() {

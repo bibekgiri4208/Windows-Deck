@@ -45,9 +45,10 @@ time it starts (or when you pick **Show pairing code…** from the tray menu).
 
 The button turns green and reads **Connected** once the link is up. The top bar
 has three profiles: **Productivity** (app shortcuts), **Multimedia** (previous,
-play/pause, next and volume controls) and **System** (live CPU, memory, uptime,
-power and storage cards). The pairing token is stored on the phone, so later
-sessions reconnect with one tap. Both devices must be on the same Wi-Fi/LAN. The
+play/pause, next and volume controls) and **System** (live CPU and GPU usage
+with device names, available/total memory, uptime and a storage list). The
+pairing token is stored on the phone, so later sessions reconnect with one tap.
+Both devices must be on the same Wi-Fi/LAN. The
 WebSocket is plain `ws://` on the local network; do not expose the port to the
 internet.
 
@@ -64,9 +65,11 @@ internet.
 | `action.lock` | – | Locks the workstation |
 | `action.sleep` | – | Suspends the PC |
 
-The phone subscribes to `telemetry` (CPU, memory, drives, battery, network) at a
-1-second interval. Messages are versioned with `protocol: 1` in the `hello`
-frame.
+The phone subscribes to `telemetry` (CPU name and usage, per-GPU name and usage,
+memory, drives, battery, network) at a 1-second interval. The agent reports the
+dedicated GPU as the primary adapter when both integrated and dedicated GPUs are
+present, and devices show that adapter's name and utilisation. Messages are
+versioned with `protocol: 1` in the `hello` frame.
 
 Protocol example:
 

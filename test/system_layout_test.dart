@@ -1,0 +1,87 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:win_deck/home/home_screen.dart';
+import 'package:win_deck/pc/pc_service.dart';
+
+PcTelemetry _telemetryWithDrives(int driveCount) {
+  return PcTelemetry(
+    machine: 'TEST-PC',
+    os: 'Windows 11',
+    cpuName: 'Intel Core i7-12700H',
+    cpuPercent: 37.4,
+    memoryPercent: 62.3,
+    memoryUsedBytes: 20 * 1024 * 1024 * 1024,
+    memoryTotalBytes: 32 * 1024 * 1024 * 1024,
+    uptimeSeconds: 184923,
+    drives: [
+      for (var i = 0; i < driveCount; i++)
+        PcDrive(
+          name: '${String.fromCharCode(67 + i)}:',
+          label: 'Volume label $i with a long name',
+          type: 'Fixed',
+          totalBytes: 1000 * 1000 * 1000 * 1000,
+          freeBytes: (600 - i * 100) * 1000 * 1000 * 1000,
+        ),
+    ],
+    gpus: const [
+      PcGpu(
+        name: 'NVIDIA GeForce RTX 3060 Laptop GPU',
+        kind: 'dedicated',
+        usagePercent: 41,
+        dedicatedVideoMemory: 6 * 1024 * 1024 * 1024,
+      ),
+      PcGpu(
+        name: 'Intel Iris Xe Graphics',
+        kind: 'integrated',
+        usagePercent: 4,
+        dedicatedVideoMemory: 128 * 1024 * 1024,
+      ),
+    ],
+    batteryPresent: true,
+    batteryPercent: 71,
+    charging: false,
+    receivedAt: DateTime(2026),
+  );
+}
+
+void main() {
+  // Regression coverage for the connected System dashboard: several drives,
+  // small landscape screens and larger accessibility text must never overflow.
+  for (final size in const [
+    Size(1024, 600),
+    Size(960, 400),
+    Size(900, 240),
+    Size(640, 360),
+    Size(540, 240),
+    Size(480, 300),
+  ]) {
+    for (final count in const [1, 4, 7]) {
+      for (final scale in const [1.0, 1.3, 1.6]) {
+        testWidgets('system ${size.width.toInt()}x${size.height.toInt()} '
+            'drives=$count @$scale', (tester) async {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1.0;
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+          final service = PcService();
+          addTearDown(service.dispose);
+          service.debugApplyTelemetry(_telemetryWithDrives(count));
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(brightness: Brightness.dark),
+              home: HomeScreen(pcService: service),
+            ),
+          );
+          await tester.tap(find.byTooltip('System'));
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  }
+}

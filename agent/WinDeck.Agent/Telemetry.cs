@@ -31,6 +31,7 @@ internal sealed record NetworkInfo(
 internal sealed class TelemetryProvider
 {
     private readonly object _cpuGate = new();
+    private readonly GpuProvider _gpu = new();
     private ulong _previousIdle;
     private ulong _previousKernel;
     private ulong _previousUser;
@@ -40,6 +41,7 @@ internal sealed class TelemetryProvider
     {
         var memory = ReadMemory();
         var cpuPercent = ReadCpuPercent();
+        var gpus = _gpu.Snapshot();
         var drives = ReadDrives();
         var battery = ReadBattery();
         var networks = ReadNetworks();
@@ -51,13 +53,35 @@ internal sealed class TelemetryProvider
             os = RuntimeInformation.OSDescription,
             osVersion = Environment.OSVersion.VersionString,
             processor = Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER") ?? "Unknown",
+            cpuName = ReadCpuName(),
             uptimeSeconds = Environment.TickCount64 / 1000,
             cpuPercent = Math.Round(cpuPercent, 1),
+            gpus,
             memory,
             drives,
             battery,
             networks,
         };
+    }
+
+    private static string ReadCpuName()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
+            var name = key?.GetValue("ProcessorNameString") as string;
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                return name.Trim();
+            }
+        }
+        catch (Exception)
+        {
+            // Registry access is unavailable; fall back to the environment.
+        }
+
+        return Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER") ?? "Unknown CPU";
     }
 
     private static MemoryInfo ReadMemory()

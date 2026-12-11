@@ -203,9 +203,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('CPU'), findsOneWidget);
+    expect(find.text('GPU'), findsOneWidget);
     expect(find.text('MEMORY'), findsOneWidget);
     expect(find.text('UPTIME'), findsOneWidget);
-    expect(find.text('POWER'), findsOneWidget);
+    expect(find.text('STORAGE'), findsOneWidget);
+    expect(find.text('POWER'), findsNothing);
     expect(find.text('Connect to your PC'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
