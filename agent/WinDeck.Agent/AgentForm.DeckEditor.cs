@@ -11,6 +11,7 @@ internal sealed partial class AgentForm
 
     private readonly Button _profilePicker = ActionButton("");
     private readonly Button _layoutPicker = ActionButton("");
+    private readonly Button _newProfile = ActionButton("New");
     private readonly Button _deleteProfile = ActionButton("Delete");
     private readonly RadioButton _startSource = Choice("Start apps");
     private readonly ShortcutLibraryList _available = new();
@@ -59,7 +60,8 @@ internal sealed partial class AgentForm
         _profilePicker.Padding = new Padding(8, 0, 0, 0);
         _profilePicker.Click += (_, _) => ShowEditorChoices(_profilePicker, _config.GetDeck().Profiles,
             profile => profile.Name, profile => profile.Id == _editingProfile?.Id, ChangeEditorProfile);
-        var create = EditorButton("New", 250, 110, 65, CreateProfile);
+        _newProfile.Bounds = new Rectangle(250, 110, 65, 34);
+        _newProfile.Click += (_, _) => CreateProfile();
         var rename = EditorButton("Rename", 323, 110, 76, RenameProfile);
         _deleteProfile.Bounds = new Rectangle(407, 110, 65, 34);
         _deleteProfile.Click += (_, _) => DeleteProfile();
@@ -85,7 +87,7 @@ internal sealed partial class AgentForm
         var apply = EditorButton("Apply to phone", PagePadding, 494, 160, ApplyProfile, primary: true);
         apply.Height = 38;
         _editorStatus.TextAlign = ContentAlignment.MiddleLeft;
-        _editorPage.Controls.AddRange([_profilePicker, create, rename, _deleteProfile, _layoutPicker, body, apply, _editorStatus]);
+        _editorPage.Controls.AddRange([_profilePicker, _newProfile, rename, _deleteProfile, _layoutPicker, body, apply, _editorStatus]);
 
         var active = _config.GetDeck().Active;
         LoadEditor(active);
@@ -203,6 +205,8 @@ internal sealed partial class AgentForm
         var profile = deck.Profiles.First(item => item.Id == id);
         _profilePicker.Text = $"▾  {profile.Name}";
         _profilePicker.AccessibleName = $"Grid profile: {profile.Name}";
+        _newProfile.Enabled = deck.Profiles.Count < AgentConfig.MaxProfiles;
+        _newProfile.AccessibleDescription = $"Up to {AgentConfig.MaxProfiles} grid profiles.";
         _deleteProfile.Enabled = deck.Profiles.Count > 1;
     }
 

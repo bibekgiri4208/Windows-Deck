@@ -25,7 +25,7 @@ Map<String, String> _mockStorage() {
   return values;
 }
 
-Finder _layoutOption(String label) => find.ancestor(
+Finder _presetOption(String label) => find.ancestor(
   of: find.text(label),
   matching: find.byWidgetPredicate((widget) => widget is CheckedPopupMenuItem),
 );
@@ -114,6 +114,40 @@ void main() {
     expect(find.text('PC CONNECTION'), findsNothing);
   });
 
+  testWidgets(
+    'successful connection returns to the deck with Connected in the bar',
+    (tester) async {
+      final service = PcService();
+      addTearDown(service.dispose);
+      await tester.pumpWidget(
+        MaterialApp(home: HomeScreen(pcService: service)),
+      );
+      await tester.tap(find.byTooltip('Multimedia'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('PC connection'));
+      await tester.pumpAndSettle();
+      expect(find.text('Find my PC'), findsOneWidget);
+
+      service.debugApplyTelemetry(PcTelemetry.fromJson({}));
+      await tester.pumpAndSettle();
+      expect(find.text('Connected'), findsOneWidget);
+      expect(find.text('PC CONNECTION'), findsNothing);
+      expect(find.text('Task Manager'), findsNothing);
+      expect(find.text('Lock PC'), findsNothing);
+      expect(find.text('Previous'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('PC connection'));
+      await tester.pumpAndSettle();
+      expect(find.text('Disconnect'), findsOneWidget);
+      await tester.tap(find.text('Disconnect'));
+      await tester.pumpAndSettle();
+      expect(service.isConnected, isFalse);
+      expect(find.text('Connect'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('landscape screen uses a four column app grid', (tester) async {
     tester.view.physicalSize = const Size(900, 420);
     tester.view.devicePixelRatio = 1.0;
@@ -135,79 +169,79 @@ void main() {
     expect(gemini.dy, greaterThan(chrome.dy));
   });
 
-  testWidgets('app grid presets fill their slots and restore after restart', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(640, 360);
-    tester.view.devicePixelRatio = 1.0;
-    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  testWidgets(
+    'PC grid sizes fill their slots and restore offline after restart',
+    (tester) async {
+      tester.view.physicalSize = const Size(640, 360);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-    final values = _mockStorage();
-    final picker = find.byTooltip('App grid layout');
-    final emptySlots = find.byKey(const ValueKey('empty-app-slot'));
-    await tester.pumpWidget(const WinDeckApp());
-    await tester.pumpAndSettle();
-    expect(emptySlots, findsNothing);
-
-    for (final (label, saved, emptyCount) in [
-      ('2 × 5', '2x5', 2),
-      ('3 × 4', '3x4', 4),
-      ('2 × 4', '2x4', 0),
-      ('3 × 5', '3x5', 7),
-    ]) {
-      await tester.tap(picker);
+      final values = _mockStorage();
+      final service = PcService();
+      addTearDown(service.dispose);
+      final app = MaterialApp(home: HomeScreen(pcService: service));
+      final emptySlots = find.byKey(const ValueKey('empty-app-slot'));
+      await tester.pumpWidget(app);
       await tester.pumpAndSettle();
-      await tester.tap(_layoutOption(label));
-      await tester.pumpAndSettle();
+      expect(emptySlots, findsNothing);
 
-      final chrome = tester.getCenter(find.text('Chrome'));
-      final gemini = tester.getCenter(find.text('Gemini'));
-      if (saved.endsWith('5')) {
-        expect(gemini.dy, closeTo(chrome.dy, 1));
-        expect(gemini.dx, greaterThan(chrome.dx));
-      } else {
-        expect(gemini.dy, greaterThan(chrome.dy));
+      for (final (rows, columns, emptyCount) in [
+        (2, 5, 2),
+        (3, 4, 4),
+        (2, 4, 0),
+        (3, 5, 7),
+      ]) {
+        final saved = '${rows}x$columns';
+        service.debugApplyTelemetry(
+          PcTelemetry.fromJson({
+            'appGrid': {'rows': rows, 'columns': columns, 'revision': saved},
+          }),
+        );
+        await tester.pumpAndSettle();
+
+        final chrome = tester.getCenter(find.text('Chrome'));
+        final gemini = tester.getCenter(find.text('Gemini'));
+        if (columns == 5) {
+          expect(gemini.dy, closeTo(chrome.dy, 1));
+          expect(gemini.dx, greaterThan(chrome.dx));
+        } else {
+          expect(gemini.dy, greaterThan(chrome.dy));
+        }
+        expect(emptySlots, findsNWidgets(emptyCount));
+        expect(values['grid.layout'], saved);
+        expect(tester.takeException(), isNull);
       }
-      expect(emptySlots, findsNWidgets(emptyCount));
-      expect(values['grid.layout'], saved);
+
+      await tester.tap(find.byTooltip('Multimedia'));
+      await tester.pumpAndSettle();
+      expect(emptySlots, findsNothing);
+      expect(find.text('Previous'), findsOneWidget);
+
+      await service.disconnect();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(app);
+      await tester.pumpAndSettle();
+      expect(emptySlots, findsNWidgets(7));
+
+      tester.view.physicalSize = const Size(480, 240);
+      await tester.pumpAndSettle();
+      expect(emptySlots, findsNWidgets(7));
+      expect(
+        tester.getCenter(find.text('Gemini')).dy,
+        closeTo(tester.getCenter(find.text('Chrome')).dy, 1),
+      );
       expect(tester.takeException(), isNull);
-    }
-
-    await tester.tap(find.byTooltip('Multimedia'));
-    await tester.pumpAndSettle();
-    expect(emptySlots, findsNothing);
-    expect(find.text('Previous'), findsOneWidget);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpWidget(const WinDeckApp());
-    await tester.pumpAndSettle();
-    expect(emptySlots, findsNWidgets(7));
-    await tester.tap(picker);
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<CheckedPopupMenuItem>(_layoutOption('3 × 5')).checked,
-      isTrue,
-    );
-
-    await tester.tap(_layoutOption('3 × 5'));
-    await tester.pumpAndSettle();
-    tester.view.physicalSize = const Size(480, 240);
-    await tester.pumpAndSettle();
-    expect(emptySlots, findsNWidgets(7));
-    expect(
-      tester.getCenter(find.text('Gemini')).dy,
-      closeTo(tester.getCenter(find.text('Chrome')).dy, 1),
-    );
-    expect(tester.takeException(), isNull);
-  });
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
-    'Windows grid updates sync once without overriding the phone picker',
+    'the PC grid replaces a legacy phone override even on the same revision',
     (tester) async {
-      final values = _mockStorage()..['grid.layout'] = '2x5';
+      final values = _mockStorage()..['grid.layout'] = '2x5|first';
       final service = PcService();
       addTearDown(service.dispose);
       final app = MaterialApp(home: HomeScreen(pcService: service));
@@ -230,31 +264,25 @@ void main() {
       update(3, 5, 'first');
       await tester.pumpAndSettle();
       expect(find.text('Previous'), findsOneWidget);
-      expect(values['grid.layout'], '3x5|first');
+      expect(values['grid.layout'], '3x5');
 
       await tester.tap(find.byTooltip('Productivity'));
       await tester.pumpAndSettle();
       expect(emptySlots, findsNWidgets(7));
-      await tester.tap(find.byTooltip('App grid layout'));
-      await tester.pumpAndSettle();
-      await tester.tap(_layoutOption('2 × 4'));
-      await tester.pumpAndSettle();
-      expect(values['grid.layout'], '2x4|first');
-
-      // After a restart/reconnect, repeat snapshots don't reapply an old selection.
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpWidget(app);
       update(3, 5, 'first');
       await tester.pumpAndSettle();
-      expect(emptySlots, findsNothing);
+      expect(emptySlots, findsNWidgets(7));
 
       update(9, 9, 'invalid');
       await tester.pumpAndSettle();
-      expect(emptySlots, findsNothing);
-      update(3, 5, 'second');
-      await tester.pumpAndSettle();
       expect(emptySlots, findsNWidgets(7));
-      expect(values['grid.layout'], '3x5|second');
+
+      service.debugApplyTelemetry(
+        PcTelemetry.fromJson({'activeProfileId': 'default'}),
+      );
+      await tester.pumpAndSettle();
+      expect(emptySlots, findsNothing);
+      expect(values['grid.layout'], '2x4');
 
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -335,13 +363,15 @@ void main() {
 
       profile('work', 'VS Code', 2, 4);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('App grid layout'));
+      await tester.tap(find.byTooltip('App grid presets'));
       await tester.pumpAndSettle();
+      expect(find.text('Rows × columns'), findsNothing);
+      expect(find.text('2 × 4'), findsNothing);
       expect(
-        tester.widget<CheckedPopupMenuItem>(_layoutOption('Work')).checked,
+        tester.widget<CheckedPopupMenuItem>(_presetOption('Work')).checked,
         isTrue,
       );
-      await tester.tap(_layoutOption('Play'));
+      await tester.tap(_presetOption('Play'));
       await tester.pumpAndSettle();
       expect(service.selectedProfiles, ['play']);
 

@@ -25,7 +25,7 @@ internal sealed record DeckProfileSummary(string Id, string Name);
 internal sealed class AgentConfig
 {
     internal const int MaxShortcuts = 15;
-    internal const int MaxProfiles = 12;
+    internal const int MaxProfiles = 4;
     private static readonly string Folder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "WinDeck");

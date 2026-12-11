@@ -54,7 +54,6 @@ enum _GridLayout {
   final int rows;
   final int columns;
 
-  String get label => '$rows × $columns';
   String get storageValue => '${rows}x$columns';
   int get slots => rows * columns;
 
@@ -133,9 +132,7 @@ class _HomeScreenState extends State<HomeScreen>
   int _selectedApp = 0;
   int _selectedProfile = 0;
   _GridLayout _gridLayout = _GridLayout.twoByFour;
-  bool _gridLayoutChosen = false;
-  bool _gridLayoutRestored = false;
-  String? _appliedGridRevision;
+  bool _receivedPcLayout = false;
   List<PcShortcut>? _shortcutTiles;
   bool _receivedShortcuts = false;
   int _shortcutPage = 0;
@@ -188,10 +185,11 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   void _syncPcDeck() {
-    _applyPcGridLayout();
+    if (_pcPanelOpen && _pcService.isConnected) _closePcPanel();
     final telemetry = _pcService.telemetry;
     if (!_pcService.isConnected || telemetry == null) return;
 
+    _applyPcGridLayout(telemetry);
     if (!identical(telemetry, _profileSwitchSnapshot)) {
       _profileSwitchSnapshot = null;
     }
@@ -221,55 +219,38 @@ class _HomeScreenState extends State<HomeScreen>
 
   Future<void> _restoreGridLayout() async {
     final saved = await PcStore.read(_gridLayoutKey);
-    if (!mounted) return;
+    if (!mounted || _receivedPcLayout) return;
 
-    final parts = saved?.split('|');
-    final layout = _GridLayout.fromStorage(parts?.first);
-    _appliedGridRevision = parts?.length == 2 ? parts?.last : null;
-    if (!_gridLayoutChosen && layout != null && layout != _gridLayout) {
+    // Older builds appended a revision to the cached dimensions.
+    final layout = _GridLayout.fromStorage(saved?.split('|').first);
+    if (layout != null && layout != _gridLayout) {
       setState(() {
         _gridLayout = layout;
         _shortcutPage = 0;
       });
     }
-    _gridLayoutRestored = true;
-    if (_gridLayoutChosen) _saveGridLayout();
-    _applyPcGridLayout();
   }
 
-  void _applyPcGridLayout() {
-    final update = _pcService.telemetry?.appGrid;
-    if (!_gridLayoutRestored ||
-        !_pcService.isConnected ||
-        update == null ||
-        update.revision == _appliedGridRevision) {
-      return;
-    }
-
-    final layout = _GridLayout.fromStorage('${update.rows}x${update.columns}');
+  void _applyPcGridLayout(PcTelemetry telemetry) {
+    final update = telemetry.appGrid;
+    final layout = update != null
+        ? _GridLayout.fromStorage('${update.rows}x${update.columns}')
+        : telemetry.activeProfileId != null
+        ? _GridLayout.twoByFour
+        : null;
     if (layout == null) return;
 
-    // Each Apply from Windows takes effect once; later telemetry snapshots
-    // must not undo a new choice made with the phone's picker.
-    _appliedGridRevision = update.revision;
-    if (_gridLayout != layout) {
+    final changed = _gridLayout != layout;
+    if (!_receivedPcLayout || changed) {
+      unawaited(PcStore.write(_gridLayoutKey, layout.storageValue));
+    }
+    _receivedPcLayout = true;
+    if (changed) {
       setState(() {
         _gridLayout = layout;
         _shortcutPage = 0;
       });
     }
-    _saveGridLayout();
-  }
-
-  void _saveGridLayout() {
-    final value = _gridLayout.storageValue;
-    final revision = _appliedGridRevision;
-    unawaited(
-      PcStore.write(
-        _gridLayoutKey,
-        revision == null ? value : '$value|$revision',
-      ),
-    );
   }
 
   @override
@@ -282,7 +263,9 @@ class _HomeScreenState extends State<HomeScreen>
     super.dispose();
   }
 
-  void _openPcPanel() => setState(() => _pcPanelOpen = true);
+  void _openPcPanel() {
+    if (!_pcService.isConnected) setState(() => _pcPanelOpen = true);
+  }
 
   void _closePcPanel() => setState(() => _pcPanelOpen = false);
 
@@ -293,21 +276,6 @@ class _HomeScreenState extends State<HomeScreen>
       _shortcutPage = 0;
     });
     _animateDeckFrom(globalOrigin);
-  }
-
-  void _selectGridLayout(_GridLayout layout, Offset globalOrigin) {
-    _gridLayoutChosen = true;
-    final changed = layout != _gridLayout;
-    if (changed || _selectedProfile != _productivityProfile) {
-      setState(() {
-        if (_selectedProfile != _productivityProfile) _selectedApp = 0;
-        _selectedProfile = _productivityProfile;
-        _gridLayout = layout;
-        _shortcutPage = 0;
-      });
-      _animateDeckFrom(globalOrigin);
-    }
-    if (_gridLayoutRestored) _saveGridLayout();
   }
 
   void _animateDeckFrom(Offset globalOrigin) {
@@ -651,8 +619,6 @@ class _HomeScreenState extends State<HomeScreen>
                                 child: _ProfileBar(
                                   selectedIndex: _selectedProfile,
                                   onSelected: _selectProfile,
-                                  gridLayout: _gridLayout,
-                                  onGridLayoutSelected: _selectGridLayout,
                                   onPcProfileSelected: _selectPcProfile,
                                   pcService: _pcService,
                                   onPcTap: _openPcPanel,
@@ -1312,8 +1278,6 @@ class _ProfileBar extends StatelessWidget {
   const _ProfileBar({
     required this.selectedIndex,
     required this.onSelected,
-    required this.gridLayout,
-    required this.onGridLayoutSelected,
     required this.onPcProfileSelected,
     required this.pcService,
     required this.onPcTap,
@@ -1321,8 +1285,6 @@ class _ProfileBar extends StatelessWidget {
 
   final int selectedIndex;
   final _ProfileSelected onSelected;
-  final _GridLayout gridLayout;
-  final void Function(_GridLayout, Offset) onGridLayoutSelected;
   final void Function(PcGridProfile, Offset) onPcProfileSelected;
   final PcService pcService;
   final VoidCallback onPcTap;
@@ -1392,7 +1354,12 @@ class _ProfileBar extends StatelessWidget {
                 children: [
                   const _BatteryPill(),
                   const SizedBox(width: 8),
-                  _PcConnectButton(state: pcService.state, onTap: onPcTap),
+                  _PcConnectButton(
+                    state: pcService.state,
+                    pcName: pcService.device?.name,
+                    onTap: onPcTap,
+                    onDisconnect: pcService.disconnect,
+                  ),
                 ],
               );
             },
@@ -1400,8 +1367,8 @@ class _ProfileBar extends StatelessWidget {
           const SizedBox(width: 4),
           Builder(
             builder: (context) {
-              return PopupMenuButton<Object>(
-                tooltip: 'App grid layout',
+              return PopupMenuButton<PcGridProfile>(
+                tooltip: 'App grid presets',
                 position: PopupMenuPosition.under,
                 icon: const Icon(
                   Icons.grid_view_rounded,
@@ -1413,44 +1380,35 @@ class _ProfileBar extends StatelessWidget {
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
                 ),
-                onSelected: (value) {
+                onSelected: (profile) {
                   final box = context.findRenderObject()! as RenderBox;
                   final origin = box.localToGlobal(
                     box.size.center(Offset.zero),
                   );
-                  if (value is _GridLayout) {
-                    onGridLayoutSelected(value, origin);
-                  } else if (value is PcGridProfile) {
-                    onPcProfileSelected(value, origin);
-                  }
+                  onPcProfileSelected(profile, origin);
                 },
                 itemBuilder: (_) {
                   final deck = pcService.telemetry;
-                  return [
-                    if (pcService.isConnected &&
-                        deck != null &&
-                        deck.profiles.length > 1) ...[
-                      const PopupMenuItem<Object>(
+                  if (!pcService.isConnected ||
+                      deck == null ||
+                      deck.profiles.isEmpty) {
+                    return [
+                      PopupMenuItem<PcGridProfile>(
                         enabled: false,
-                        child: Text('Grid profiles'),
-                      ),
-                      for (final profile in deck.profiles)
-                        CheckedPopupMenuItem<Object>(
-                          value: profile,
-                          checked: profile.id == deck.activeProfileId,
-                          child: Text(profile.name),
+                        child: Text(
+                          pcService.isConnected
+                              ? 'No app grid presets received yet.'
+                              : 'Connect to your PC to choose a preset.',
                         ),
-                      const PopupMenuDivider(),
-                      const PopupMenuItem<Object>(
-                        enabled: false,
-                        child: Text('Rows × columns'),
                       ),
-                    ],
-                    for (final layout in _GridLayout.values)
-                      CheckedPopupMenuItem<Object>(
-                        value: layout,
-                        checked: layout == gridLayout,
-                        child: Text(layout.label),
+                    ];
+                  }
+                  return [
+                    for (final profile in deck.profiles)
+                      CheckedPopupMenuItem<PcGridProfile>(
+                        value: profile,
+                        checked: profile.id == deck.activeProfileId,
+                        child: Text(profile.name),
                       ),
                   ];
                 },
@@ -1589,10 +1547,17 @@ class _ProfileButtonState extends State<_ProfileButton> {
 }
 
 class _PcConnectButton extends StatelessWidget {
-  const _PcConnectButton({required this.state, required this.onTap});
+  const _PcConnectButton({
+    required this.state,
+    required this.pcName,
+    required this.onTap,
+    required this.onDisconnect,
+  });
 
   final PcConnectionState state;
+  final String? pcName;
   final VoidCallback onTap;
+  final VoidCallback onDisconnect;
 
   @override
   Widget build(BuildContext context) {
@@ -1614,6 +1579,70 @@ class _PcConnectButton extends StatelessWidget {
         ? const Color(0xFFD9FBE6)
         : const Color(0xFFB7BEC8);
 
+    final radius = BorderRadius.circular(12);
+    final badge = AnimatedContainer(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOut,
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+      decoration: BoxDecoration(
+        color: connected
+            ? green.withValues(alpha: 0.12)
+            : Colors.white.withValues(alpha: 0.04),
+        borderRadius: radius,
+        border: Border.all(
+          color: connected
+              ? green.withValues(alpha: 0.32)
+              : Colors.white.withValues(alpha: 0.09),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOut,
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: color,
+              boxShadow: active
+                  ? [
+                      BoxShadow(
+                        color: color.withValues(alpha: 0.5),
+                        blurRadius: 6,
+                        spreadRadius: 1,
+                      ),
+                    ]
+                  : null,
+            ),
+          ),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 66,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: FittedBox(
+                key: ValueKey(label),
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: foreground,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.1,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
     return Tooltip(
       message: 'PC connection',
       child: Semantics(
@@ -1621,69 +1650,25 @@ class _PcConnectButton extends StatelessWidget {
         button: true,
         child: Material(
           color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(12),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOut,
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-              decoration: BoxDecoration(
-                color: connected
-                    ? green.withValues(alpha: 0.12)
-                    : Colors.white.withValues(alpha: 0.04),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: connected
-                      ? green.withValues(alpha: 0.32)
-                      : Colors.white.withValues(alpha: 0.09),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOut,
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: color,
-                      boxShadow: active
-                          ? [
-                              BoxShadow(
-                                color: color.withValues(alpha: 0.5),
-                                blurRadius: 6,
-                                spreadRadius: 1,
-                              ),
-                            ]
-                          : null,
+          child: connected
+              ? PopupMenuButton<bool>(
+                  tooltip: '',
+                  position: PopupMenuPosition.under,
+                  borderRadius: radius,
+                  onSelected: (_) => onDisconnect(),
+                  itemBuilder: (_) => [
+                    PopupMenuItem<bool>(
+                      enabled: false,
+                      child: Text(pcName ?? 'Windows PC'),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  SizedBox(
-                    width: 66,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 180),
-                      child: Text(
-                        label,
-                        key: ValueKey(label),
-                        maxLines: 1,
-                        overflow: TextOverflow.clip,
-                        style: TextStyle(
-                          color: foreground,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.1,
-                        ),
-                      ),
+                    const PopupMenuItem<bool>(
+                      value: true,
+                      child: Text('Disconnect'),
                     ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+                  ],
+                  child: badge,
+                )
+              : InkWell(onTap: onTap, borderRadius: radius, child: badge),
         ),
       ),
     );

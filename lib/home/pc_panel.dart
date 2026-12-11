@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../pc/pc_formats.dart';
 import '../pc/pc_service.dart';
 
 const Color _panelBackground = Color(0xFF0D0F12);
@@ -14,7 +13,7 @@ const Color _pcGreen = Color(0xFF43DD82);
 const Color _pcAmber = Color(0xFFFFB454);
 const Color _pcRed = Color(0xFFFF6B6B);
 
-/// Full-screen overlay for discovering, pairing with and controlling the
+/// Full-screen overlay for discovering, pairing with and connecting to the
 /// WinDeck Agent running on the PC.
 class PcPanel extends StatefulWidget {
   const PcPanel({super.key, required this.service, required this.onClose});
@@ -33,9 +32,6 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
 
   final TextEditingController _pinController = TextEditingController();
   final TextEditingController _addressController = TextEditingController();
-
-  String? _busyAction;
-  String? _actionError;
 
   @override
   void initState() {
@@ -161,9 +157,7 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
                   compact ? 16 : 24,
                   compact ? 14 : 20,
                 ),
-                child: widget.service.isConnected
-                    ? _connectedBody()
-                    : _setupBody(),
+                child: _setupBody(),
               ),
             ),
           ],
@@ -173,7 +167,6 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
   }
 
   Widget _header(bool compact) {
-    final connected = widget.service.isConnected;
     final name = widget.service.device?.name;
     final status = _statusLabel(widget.service.state);
 
@@ -216,11 +209,7 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
                   const SizedBox(height: 3),
                 ],
                 Text(
-                  connected
-                      ? (name ?? 'Windows PC')
-                      : (name == null
-                            ? 'Connect to your PC'
-                            : 'Connect to $name'),
+                  name == null ? 'Connect to your PC' : 'Connect to $name',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -348,124 +337,6 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
         ],
       ],
     );
-  }
-
-  Widget _connectedBody() {
-    final service = widget.service;
-    final telemetry = service.telemetry;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: _panelSurface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: _panelBorder),
-          ),
-          child: const Row(
-            children: [
-              Icon(Icons.speed_rounded, size: 17, color: Color(0xFF8C95A2)),
-              SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  'Live CPU, memory, power and storage are in the System '
-                  'profile. Media controls are in Multimedia.',
-                  style: TextStyle(
-                    color: Color(0xFF9AA1AC),
-                    fontSize: 12,
-                    height: 1.35,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
-        Row(
-          children: [
-            const Expanded(child: _SectionLabel('System actions')),
-            Text(
-              telemetry == null
-                  ? (service.device?.name ?? 'Connected')
-                  : '${telemetry.machine} · ${formatClock(telemetry.receivedAt)}',
-              style: const TextStyle(color: Color(0xFF6E7683), fontSize: 11.5),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            _ActionButton(
-              icon: Icons.folder_open_rounded,
-              label: 'Explorer',
-              busy: _busyAction == 'explorer',
-              onPressed: () =>
-                  _run('explorer', () => service.launch('explorer')),
-            ),
-            _ActionButton(
-              icon: Icons.monitor_heart_outlined,
-              label: 'Task Manager',
-              busy: _busyAction == 'taskmgr',
-              onPressed: () => _run('taskmgr', () => service.launch('taskmgr')),
-            ),
-            _ActionButton(
-              icon: Icons.lock_rounded,
-              label: 'Lock PC',
-              busy: _busyAction == 'lock',
-              onPressed: () => _run('lock', service.lockPc),
-            ),
-            _ActionButton(
-              icon: Icons.bedtime_rounded,
-              label: 'Sleep',
-              busy: _busyAction == 'sleep',
-              onPressed: () => _run('sleep', service.sleepPc),
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                'Actions are sent directly to your PC over the local network.',
-                style: TextStyle(color: Color(0xFF6E7683), fontSize: 11.5),
-              ),
-            ),
-            _GhostButton(
-              label: 'Disconnect',
-              onPressed: widget.service.disconnect,
-            ),
-          ],
-        ),
-        if (_actionError != null || widget.service.error != null) ...[
-          const SizedBox(height: 12),
-          _ErrorText(_actionError ?? widget.service.error!),
-        ],
-      ],
-    );
-  }
-
-  Future<void> _run(String label, Future<bool> Function() action) async {
-    if (_busyAction != null) return;
-
-    setState(() {
-      _busyAction = label;
-      _actionError = null;
-    });
-
-    final success = await action();
-    if (!mounted) return;
-
-    setState(() {
-      _busyAction = null;
-      if (!success) {
-        _actionError = widget.service.error ?? 'The PC did not answer.';
-      }
-    });
   }
 
   Future<void> _reconnect() async {
@@ -745,70 +616,6 @@ class _PairingCard extends StatelessWidget {
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ActionButton extends StatelessWidget {
-  const _ActionButton({
-    required this.icon,
-    required this.label,
-    required this.onPressed,
-    this.busy = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onPressed;
-  final bool busy;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: _panelSurface,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: busy ? null : onPressed,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          width: 124,
-          height: 64,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: busy ? _accent.withValues(alpha: 0.4) : _panelBorder,
-            ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (busy)
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: _accent,
-                  ),
-                )
-              else
-                Icon(icon, size: 20, color: const Color(0xFFD7DCE3)),
-              const SizedBox(height: 5),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFFAEB5C0),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
