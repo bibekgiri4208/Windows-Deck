@@ -37,7 +37,7 @@ internal sealed class TelemetryProvider
     private ulong _previousUser;
     private bool _hasCpuSample;
 
-    public object Snapshot(DeckState? deck = null)
+    public object Snapshot(DeckState? deck = null, string[]? shortcutIconIds = null)
     {
         var memory = ReadMemory();
         var cpuPercent = ReadCpuPercent();
@@ -63,6 +63,7 @@ internal sealed class TelemetryProvider
             networks,
             appGrid = deck?.Active.Layout,
             shortcuts = deck?.Active.Shortcuts?.Select(item => new ShortcutTile(item.Id, item.Name, item.Icon)).ToArray(),
+            shortcutIconIds,
             activeProfileId = deck?.Active.Id,
             profiles = deck?.Profiles.Select(profile => new DeckProfileSummary(profile.Id, profile.Name)).ToArray(),
         };

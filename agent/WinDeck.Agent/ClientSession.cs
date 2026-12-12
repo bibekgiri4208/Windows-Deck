@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -15,6 +16,7 @@ internal sealed class ClientSession : IAsyncDisposable
     private readonly TelemetryProvider _telemetry;
     private readonly Action<string>? _onPaired;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly SemaphoreSlim _telemetryWake = new(0, 1);
     private readonly CancellationTokenSource _sessionCts = new();
     private readonly byte[] _receiveBuffer = new byte[8192];
 
@@ -223,6 +225,8 @@ internal sealed class ClientSession : IAsyncDisposable
                     payload,
                 },
                 token);
+            if (message.Action == "action.profile" && _telemetryWake.CurrentCount == 0)
+                _telemetryWake.Release();
         }
         catch (Exception exception)
         {
@@ -258,13 +262,10 @@ internal sealed class ClientSession : IAsyncDisposable
         var intervalMs = Math.Clamp(message.IntervalMs ?? 1000, 250, 60_000);
         await StopTelemetryAsync();
 
-        _telemetryCts = new CancellationTokenSource();
-        var telemetryToken = _telemetryCts.Token;
+        var prefetchIcons = message.PrefetchShortcutIcons && message.ShortcutIcons;
         Func<DeckShortcut, Task<byte[]?>>? loadIcon = message.ShortcutIcons
             ? message.ShortcutIconSize >= ShortcutIcons.IconSize ? ShortcutIcons.GetAsync : ShortcutIcons.GetLegacyAsync
             : null;
-        _telemetryTask = Task.Run(
-            () => PushTelemetryAsync(intervalMs, loadIcon, telemetryToken));
 
         await SendAsync(
             new
@@ -275,6 +276,11 @@ internal sealed class ClientSession : IAsyncDisposable
                 intervalMs,
             },
             token);
+
+        _telemetryCts = new CancellationTokenSource();
+        var telemetryToken = _telemetryCts.Token;
+        _telemetryTask = Task.Run(
+            () => PushTelemetryAsync(intervalMs, loadIcon, prefetchIcons, telemetryToken));
     }
 
     private async Task HandleUnsubscribeAsync(ClientMessage message, CancellationToken token)
@@ -290,25 +296,48 @@ internal sealed class ClientSession : IAsyncDisposable
             token);
     }
 
-    private async Task PushTelemetryAsync(int intervalMs, Func<DeckShortcut, Task<byte[]?>>? loadIcon, CancellationToken token)
+    private async Task PushTelemetryAsync(int intervalMs, Func<DeckShortcut, Task<byte[]?>>? loadIcon,
+        bool prefetchIcons, CancellationToken token)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(intervalMs));
+        var clock = Stopwatch.StartNew();
+        var nextSnapshot = 0L;
         var sentIcons = new HashSet<DeckShortcut>();
+        DeckShortcut[] shortcuts = [];
+        var refresh = true;
 
         try
         {
-            while (await timer.WaitForNextTickAsync(token))
+            while (!token.IsCancellationRequested)
             {
-                var deck = _config.GetDeck();
-                await SendAsync(
-                    new
+                if (refresh || clock.ElapsedMilliseconds >= nextSnapshot)
+                {
+                    var deck = _config.GetDeck();
+                    shortcuts = deck.Active.Shortcuts ?? [];
+                    if (prefetchIcons)
                     {
-                        type = "event",
-                        @event = "telemetry",
-                        payload = _telemetry.Snapshot(deck),
-                    },
-                    token);
-                if (loadIcon is not null) await SendShortcutIconsAsync(deck.Active.Shortcuts ?? [], sentIcons, loadIcon, token);
+                        shortcuts = shortcuts.Concat(deck.Profiles.SelectMany(profile => profile.Shortcuts ?? []))
+                            .DistinctBy(shortcut => shortcut.Id)
+                            .Take(AgentConfig.MaxProfiles * AgentConfig.MaxShortcuts)
+                            .ToArray();
+                    }
+                    sentIcons.IntersectWith(shortcuts);
+                    await SendAsync(
+                        new
+                        {
+                            type = "event",
+                            @event = "telemetry",
+                            payload = _telemetry.Snapshot(deck, prefetchIcons ? shortcuts.Select(item => item.Id).ToArray() : null),
+                        },
+                        token);
+                    nextSnapshot = clock.ElapsedMilliseconds + intervalMs;
+                }
+
+                var pending = loadIcon is not null &&
+                    await SendShortcutIconsAsync(shortcuts, sentIcons, loadIcon, token);
+                var delay = (int)Math.Max(1, nextSnapshot - clock.ElapsedMilliseconds);
+                // Icon extraction runs in the background. Check on it without
+                // waiting for (or recomputing) the next telemetry snapshot.
+                refresh = await _telemetryWake.WaitAsync(pending ? Math.Min(delay, 75) : delay, token);
             }
         }
         catch (OperationCanceledException)
@@ -325,26 +354,33 @@ internal sealed class ClientSession : IAsyncDisposable
         }
     }
 
-    private async Task SendShortcutIconsAsync(DeckShortcut[] shortcuts, HashSet<DeckShortcut> sent,
+    private async Task<bool> SendShortcutIconsAsync(DeckShortcut[] shortcuts, HashSet<DeckShortcut> sent,
         Func<DeckShortcut, Task<byte[]?>> loadIcon, CancellationToken token)
     {
-        sent.IntersectWith(shortcuts);
+        var pending = false;
         var icons = new Dictionary<string, byte[]>();
         foreach (var shortcut in shortcuts)
         {
             if (sent.Contains(shortcut)) continue;
-            var pending = loadIcon(shortcut);
-            if (!pending.IsCompletedSuccessfully) continue;
+            var icon = loadIcon(shortcut);
+            if (!icon.IsCompleted)
+            {
+                pending = true;
+                continue;
+            }
             sent.Add(shortcut);
-            if (pending.Result is { } png) icons[shortcut.Id] = png;
+            if (icon.IsCompletedSuccessfully && icon.Result is { } png) icons[shortcut.Id] = png;
         }
 
-        // Keep artwork out of the regular telemetry stream; each active tile
+        // Keep artwork out of the regular telemetry stream; each tile
         // sends its PNG only when it first becomes available on this connection.
-        if (icons.Count > 0)
+        foreach (var batch in icons.Chunk(4))
         {
-            await SendAsync(new { type = "event", @event = "shortcutIcons", payload = icons }, token);
+            // Keep bulk prefetch frames small so profile and launch responses
+            // can share the connection with them.
+            await SendAsync(new { type = "event", @event = "shortcutIcons", payload = batch.ToDictionary() }, token);
         }
+        return pending;
     }
 
     private async Task StopTelemetryAsync()
@@ -403,5 +439,6 @@ internal sealed class ClientSession : IAsyncDisposable
         await StopTelemetryAsync();
         _sessionCts.Dispose();
         _sendLock.Dispose();
+        _telemetryWake.Dispose();
     }
 }

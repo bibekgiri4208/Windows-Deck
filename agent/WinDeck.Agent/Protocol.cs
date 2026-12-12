@@ -20,6 +20,8 @@ internal sealed class ClientMessage
 
     public bool ShortcutIcons { get; set; }
 
+    public bool PrefetchShortcutIcons { get; set; }
+
     public int? ShortcutIconSize { get; set; }
 
     public string? Token { get; set; }

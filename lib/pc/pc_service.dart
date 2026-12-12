@@ -141,6 +141,7 @@ List<PcShortcut>? parsePcShortcuts(Object? value) {
 }
 
 const _shortcutIconSize = 256;
+const _shortcutIconCacheLimit = 60; // Four presets of up to fifteen shortcuts.
 
 Uint8List? parsePcShortcutIcon(Object? value) {
   // Enough for a full 256×256 RGBA PNG, even if it barely compresses.
@@ -186,6 +187,7 @@ class PcTelemetry {
     required this.receivedAt,
     this.appGrid,
     this.shortcuts,
+    this.shortcutIconIds,
     this.profiles = const [],
     this.activeProfileId,
   });
@@ -206,6 +208,7 @@ class PcTelemetry {
   final DateTime receivedAt;
   final PcAppGrid? appGrid;
   final List<PcShortcut>? shortcuts;
+  final Set<String>? shortcutIconIds;
   final List<PcGridProfile> profiles;
   final String? activeProfileId;
 
@@ -239,6 +242,7 @@ class PcTelemetry {
     final rows = grid['rows'];
     final columns = grid['columns'];
     final revision = grid['revision'];
+    final iconIds = json['shortcutIconIds'];
 
     return PcTelemetry(
       machine: json['machine']?.toString() ?? 'Windows PC',
@@ -264,6 +268,9 @@ class PcTelemetry {
           ? (rows: rows, columns: columns, revision: revision)
           : null,
       shortcuts: parsePcShortcuts(json['shortcuts']),
+      shortcutIconIds: iconIds is List
+          ? iconIds.whereType<String>().take(_shortcutIconCacheLimit).toSet()
+          : null,
       profiles: _parsePcProfiles(json['profiles']),
       activeProfileId: json['activeProfileId']?.toString(),
     );
@@ -729,21 +736,34 @@ class PcService extends ChangeNotifier {
         } else if (message['event'] == 'shortcutIcons' &&
             isConnected &&
             payload is Map) {
-          var changed = false;
-          for (final shortcut in _telemetry?.shortcuts ?? <PcShortcut>[]) {
-            final icon = parsePcShortcutIcon(payload[shortcut.id]);
-            if (icon != null &&
-                !listEquals(icon, _shortcutIcons[shortcut.id])) {
-              _shortcutIcons[shortcut.id] = icon;
-              changed = true;
-            }
-          }
-          if (changed) _notify();
+          _cacheShortcutIcons(payload);
         }
       case 'error':
         _error = message['error']?.toString() ?? 'The PC reported an error.';
         _notify();
     }
+  }
+
+  void _cacheShortcutIcons(Map<dynamic, dynamic> payload) {
+    final activeIds = {
+      for (final shortcut in _telemetry?.shortcuts ?? <PcShortcut>[])
+        shortcut.id,
+    };
+    final allowedIds = _telemetry?.shortcutIconIds ?? activeIds;
+    var activeChanged = false;
+    for (final id in allowedIds) {
+      final icon = parsePcShortcutIcon(payload[id]);
+      if (icon == null || listEquals(icon, _shortcutIcons[id])) continue;
+      _shortcutIcons[id] = icon;
+      activeChanged |= activeIds.contains(id);
+    }
+    while (_shortcutIcons.length > _shortcutIconCacheLimit) {
+      final oldestInactive = _shortcutIcons.keys.firstWhere(
+        (id) => !activeIds.contains(id),
+      );
+      _shortcutIcons.remove(oldestInactive);
+    }
+    if (activeChanged) _notify();
   }
 
   void _handleSocketClosed() {
@@ -773,13 +793,9 @@ class PcService extends ChangeNotifier {
 
   void _applyTelemetry(PcTelemetry telemetry) {
     _telemetry = telemetry;
-    if (_shortcutIcons.isNotEmpty) {
-      final activeIds = telemetry.shortcuts
-          ?.map((shortcut) => shortcut.id)
-          .toSet();
-      _shortcutIcons.removeWhere(
-        (id, _) => !(activeIds?.contains(id) ?? false),
-      );
+    final allowedIds = telemetry.shortcutIconIds;
+    if (allowedIds != null) {
+      _shortcutIcons.removeWhere((id, _) => !allowedIds.contains(id));
     }
 
     void record(List<double> history, double percent) {
@@ -806,6 +822,7 @@ class PcService extends ChangeNotifier {
       'event': 'telemetry',
       'intervalMs': 1000,
       'shortcutIcons': true,
+      'prefetchShortcutIcons': true,
       'shortcutIconSize': _shortcutIconSize,
     });
   }
