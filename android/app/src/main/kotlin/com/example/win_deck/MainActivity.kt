@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
@@ -15,6 +16,11 @@ class MainActivity : FlutterActivity() {
     private val storageChannel = "win_deck/storage"
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Flutter draws the animated logo; don't fade the Android launch
+            // window over the first frames of its entrance.
+            splashScreen.setOnExitAnimationListener { view -> view.remove() }
+        }
         super.onCreate(savedInstanceState)
         // Keep the display awake for as long as this activity is visible so
         // the dashboard never hits the phone's screen timeout.

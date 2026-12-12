@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 
 import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 const _splashDuration = Duration(milliseconds: 3600);
+const _entranceEnd = Duration(milliseconds: 1240);
+const _maxEntranceFrame = Duration(milliseconds: 40);
 
-/// Plays once when the app starts while the deck restores its cached settings.
+/// Plays once when the app starts, then reveals the deck.
 class WinDeckSplash extends StatefulWidget {
   const WinDeckSplash({
     super.key,
@@ -21,15 +24,12 @@ class WinDeckSplash extends StatefulWidget {
 }
 
 class _WinDeckSplashState extends State<WinDeckSplash>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _intro =
-      AnimationController(
-        vsync: this,
-        duration: _splashDuration,
-        animationBehavior: AnimationBehavior.preserve,
-      )..addStatusListener((status) {
-        if (status == AnimationStatus.completed) setState(() {});
-      });
+    with TickerProviderStateMixin {
+  late final AnimationController _intro = AnimationController(vsync: this);
+  late final Ticker _frames = createTicker(_advance);
+  Duration _previousFrame = Duration.zero;
+  Duration _elapsed = Duration.zero;
+  bool _showDeck = false;
 
   @override
   void initState() {
@@ -40,12 +40,30 @@ class _WinDeckSplashState extends State<WinDeckSplash>
       final firstFrame = widget.firstFrameRendered;
       if (firstFrame != null) await firstFrame;
       if (!mounted) return;
-      _intro.forward();
+      _frames.start();
     });
+  }
+
+  void _advance(Duration timestamp) {
+    final frameTime = timestamp - _previousFrame;
+    _previousFrame = timestamp;
+    // A cold-start stall should cost time, not skip the cube entrances.
+    _elapsed += _elapsed < _entranceEnd && frameTime > _maxEntranceFrame
+        ? _maxEntranceFrame
+        : frameTime;
+    _intro.value = _elapsed.inMicroseconds / _splashDuration.inMicroseconds;
+    if (_intro.isCompleted) {
+      _frames.stop();
+      setState(() {});
+    } else if (!_showDeck && _elapsed >= _entranceEnd) {
+      // Restore the deck during the hold, once the entrance has finished.
+      setState(() => _showDeck = true);
+    }
   }
 
   @override
   void dispose() {
+    _frames.dispose();
     _intro.dispose();
     super.dispose();
   }
@@ -56,13 +74,14 @@ class _WinDeckSplashState extends State<WinDeckSplash>
     return Stack(
       fit: StackFit.expand,
       children: [
-        ExcludeSemantics(
-          excluding: playing,
-          child: ExcludeFocus(
+        if (_showDeck)
+          ExcludeSemantics(
             excluding: playing,
-            child: AbsorbPointer(absorbing: playing, child: widget.child),
+            child: ExcludeFocus(
+              excluding: playing,
+              child: AbsorbPointer(absorbing: playing, child: widget.child),
+            ),
           ),
-        ),
         if (playing)
           _SplashArtwork(
             animation: _intro,
@@ -111,7 +130,10 @@ class _SplashArtwork extends StatelessWidget {
 
   Widget _cube(int index) {
     final startsAt = 180 + index * 140;
-    final opacity = _reveal(startsAt, startsAt + 150);
+    final fadeIn = _reveal(startsAt, startsAt + 150);
+    final opacity = index == 0
+        ? fadeIn.drive(Tween(begin: 0.28, end: 1.0))
+        : fadeIn;
     final motion = reducedMotion
         ? kAlwaysCompleteAnimation
         : _reveal(startsAt, startsAt + _cubeMotionMs, curve: Curves.linear);

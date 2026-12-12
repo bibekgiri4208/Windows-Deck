@@ -11,6 +11,12 @@ import 'package:win_deck/pc/pc_service.dart';
 const _testShortcutPng =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNkYPj/HwADBwIA73jVcQAAAABJRU5ErkJggg==';
 
+Future<void> _pumpSplashFrames(WidgetTester tester, int milliseconds) async {
+  for (var remaining = milliseconds; remaining > 0; remaining -= 16) {
+    await tester.pump(Duration(milliseconds: remaining.clamp(0, 16)));
+  }
+}
+
 Map<String, String> _mockStorage() {
   const channel = MethodChannel('win_deck/storage');
   final messenger =
@@ -64,7 +70,7 @@ class _PairingTestService extends PcService {
 
 void main() {
   testWidgets(
-    'launch staggers the cubes, settles with a bounce, and lifts the title',
+    'launch keeps the stagger after a slow frame and lifts the title',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(480, 200);
@@ -115,18 +121,24 @@ void main() {
           .map((tile) => tile.opacity.value)
           .toList();
 
-      expect(cubeOpacities(), [0, 0, 0, 0]);
-      expect(find.byTooltip('Productivity').hitTestable(), findsNothing);
+      expect(cubeOpacities(), [0.28, 0, 0, 0]);
+      expect(find.byType(HomeScreen), findsNothing);
       await tester.pump(const Duration(seconds: 2));
-      expect(cubeOpacities(), [0, 0, 0, 0]);
+      expect(cubeOpacities(), [0.28, 0, 0, 0]);
 
       firstFrame.complete();
       await tester.pump();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 235));
-      expect(cubeOpacities(), [inExclusiveRange(0, 1), 0, 0, 0]);
+      await tester.pump(const Duration(seconds: 2));
+      expect(cubeOpacities(), [0.28, 0, 0, 0]);
+      expect(tester.widget<FadeTransition>(titleFade).opacity.value, 0);
+      expect(find.byType(HomeScreen), findsNothing);
+
+      // The stalled frame counts as 40 ms, not the full two seconds.
+      await _pumpSplashFrames(tester, 195);
+      expect(cubeOpacities(), [inExclusiveRange(0.28, 1), 0, 0, 0]);
       final earlyCubeWidth = tester.getRect(firstCube).width;
-      await tester.pump(const Duration(milliseconds: 140));
+      await _pumpSplashFrames(tester, 140);
       expect(cubeOpacities().take(2), everyElement(greaterThan(0)));
       expect(cubeOpacities().skip(2), [0, 0]);
       expect(
@@ -134,26 +146,26 @@ void main() {
         greaterThan(earlyCubeWidth * 1.35),
       );
 
-      await tester.pump(const Duration(milliseconds: 60));
+      await _pumpSplashFrames(tester, 60);
       final squash = tester.getRect(firstCube);
       expect(squash.width / squash.height, inExclusiveRange(1.035, 1.08));
       expect(cubeOpacities().skip(2), [0, 0]);
 
-      await tester.pump(const Duration(milliseconds: 80));
+      await _pumpSplashFrames(tester, 80);
       expect(cubeOpacities().take(3), everyElement(greaterThan(0)));
       expect(cubeOpacities().last, 0);
-      await tester.pump(const Duration(milliseconds: 140));
+      await _pumpSplashFrames(tester, 140);
       expect(cubeOpacities(), everyElement(greaterThan(0)));
       expect(tester.widget<FadeTransition>(titleFade).opacity.value, 0);
 
-      await tester.pump(const Duration(milliseconds: 145));
+      await _pumpSplashFrames(tester, 145);
       expect(
         tester.widget<FadeTransition>(titleFade).opacity.value,
         inExclusiveRange(0, 1),
       );
       final titleDuringEntrance = tester.getTopLeft(title);
 
-      await tester.pump(const Duration(milliseconds: 440));
+      await _pumpSplashFrames(tester, 440);
       final settled = tester.getRect(firstCube);
       expect(settled.width, closeTo(settled.height, 0.01));
       expect(squash.height, lessThan(settled.height));
@@ -171,6 +183,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1910));
       expect(tester.widget<FadeTransition>(splashFade).opacity.value, 1);
       expect(tester.getRect(firstCube), settled);
+      expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.byTooltip('Productivity').hitTestable(), findsNothing);
 
       await tester.pump(const Duration(milliseconds: 250));
@@ -196,7 +209,7 @@ void main() {
     final initialPosition = tester.getTopLeft(title);
     expect(find.byTooltip('Productivity').hitTestable(), findsNothing);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 260));
+    await _pumpSplashFrames(tester, 260);
     final cubeFadeFinder = find.descendant(
       of: find.ancestor(of: title, matching: find.byType(Column)).first,
       matching: find.byWidgetPredicate(
@@ -206,7 +219,7 @@ void main() {
     );
     final cubeFades = tester.widgetList<FadeTransition>(cubeFadeFinder);
     expect(cubeFades.map((cube) => cube.opacity.value), [
-      inExclusiveRange(0, 1),
+      inExclusiveRange(0.28, 1),
       0,
       0,
       0,
@@ -217,9 +230,9 @@ void main() {
     );
     final cubeBounds = tester.getRect(firstCube);
     expect(cubeBounds.width, closeTo(cubeBounds.height, 0.01));
-    await tester.pump(const Duration(milliseconds: 175));
+    await _pumpSplashFrames(tester, 175);
     expect(tester.getRect(firstCube), cubeBounds);
-    await tester.pump(const Duration(milliseconds: 965));
+    await _pumpSplashFrames(tester, 965);
     expect(tester.getTopLeft(title), initialPosition);
     final fade = find.byWidgetPredicate(
       (widget) =>
