@@ -64,7 +64,9 @@ internal sealed class TelemetryProvider
             battery,
             networks,
             appGrid = deck?.Active.Layout,
-            shortcuts = deck?.Active.Shortcuts?.Select(item => new ShortcutTile(item.Id, item.Name, item.Icon)).ToArray(),
+            shortcuts = deck?.Active.Shortcuts is { } shortcuts
+                ? DeckSlots.Normalize(shortcuts).Select(item => new ShortcutTile(item.Id, item.Name, item.Icon, item.Slot!.Value)).ToArray()
+                : null,
             shortcutIconIds,
             openShortcutIds = deck is null ? null : _shortcutActivity.OpenShortcutIds(deck)
                 .Concat(ChromeTabs.OpenShortcutIds).Distinct().ToArray(),

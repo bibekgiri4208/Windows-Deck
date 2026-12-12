@@ -19,7 +19,8 @@ internal static class Program
         var output = Path.GetFullPath(args[0]);
         Directory.CreateDirectory(output);
         // Each run has its own config. Never load or change the real agent settings.
-        var config = AgentConfig.Load(Path.Combine(output, $"config-{Guid.NewGuid():N}.json"));
+        var configPath = Path.Combine(output, $"config-{Guid.NewGuid():N}.json");
+        var config = AgentConfig.Load(configPath);
         config.DisplayName = "DESKTOP-STUDIO";
         using var form = new AgentForm(config, () => { });
         form.Show();
@@ -29,6 +30,8 @@ internal static class Program
             "Pairing code is visible on first launch");
         Check(Find<Button>(form, "SaveProfile").Enabled == false,
             "An unchanged active profile doesn't need saving");
+        Check(!Descendants(form).Any(control => control.Text.Contains("address", StringComparison.OrdinalIgnoreCase)),
+            "Connection uses Wi-Fi discovery and a pairing code, with no address controls");
         config.PairingPin = null;
         form.RefreshPairing();
         Check(!Find<Button>(form, "CopyPairingCode").Enabled, "Copy code is disabled without an active code");
@@ -57,6 +60,9 @@ internal static class Program
         library.SelectedIndex = 0;
         Descendants(form).OfType<Button>().Single(item => item.Text == "Add to grid").PerformClick();
         var save = Find<Button>(form, "SaveProfile");
+        var caption = Find<Panel>(form, "WindowCaption");
+        Check(caption.Top == 0 && caption.Width == form.ClientSize.Width,
+            "Custom window controls stay in the caption bar");
         Check(save.Enabled && Find<Button>(form, "DiscardChanges").Enabled,
             "Editing enables save and discard");
         Capture(form, Path.Combine(output, "editor-unsaved.png"));
@@ -77,9 +83,10 @@ internal static class Program
         save.PerformClick();
         Check(config.GetDeck().Active.Shortcuts is [{ Name: var remaining }] && remaining == secondShortcut,
             "Delete removes the selected tile and the remaining grid saves correctly");
+        CheckDragAndDrop(form, config, configPath);
 
         // Exercise layouts in logical pixels at the current monitor's DPI.
-        foreach (var clientSize in new[] { new Size(1108, 752), new Size(948, 540), new Size(1360, 900) })
+        foreach (var clientSize in new[] { new Size(1440, 828), new Size(948, 540), new Size(1713, 918) })
         {
             form.ClientSize = new Size(form.LogicalToDeviceUnits(clientSize.Width),
                 form.LogicalToDeviceUnits(clientSize.Height));
@@ -100,6 +107,92 @@ internal static class Program
 
     private static T Find<T>(Control root, string name) where T : Control
         => Descendants(root).OfType<T>().Single(item => item.Name == name);
+
+    private static void CheckDragAndDrop(Form form, AgentConfig config, string configPath)
+    {
+        var preview = Find<GridPreview>(form, "PhonePreview");
+        var library = Find<ListBox>(form, "ShortcutLibrary");
+        var save = Find<Button>(form, "SaveProfile");
+        var added = (DeckShortcut)library.Items[0];
+        var data = new DataObject();
+        data.SetData(GridPreview.ShortcutDragFormat, false, added.Id);
+        Check(Drop(preview, data, 7, DragDropEffects.Copy) == DragDropEffects.Copy,
+            "A library app can be dragged onto a specific preview cell");
+        save.PerformClick();
+        Check(DeckSlots.At(config.GetDeck().Active.Shortcuts!, 7)?.Id == added.Id,
+            "A library drop keeps its exact cell instead of collapsing gaps");
+
+        var dragged = preview.CreateTileDragData(7)!;
+        Check(Drop(preview, dragged, 0, DragDropEffects.Move) == DragDropEffects.Move,
+            "A grid tile can be dragged to an empty cell");
+        save.PerformClick();
+        Check(DeckSlots.At(config.GetDeck().Active.Shortcuts!, 0)?.Id == added.Id &&
+            DeckSlots.At(config.GetDeck().Active.Shortcuts!, 7) is null, "Moving leaves the original cell empty");
+        Check(Drop(preview, dragged, 2, DragDropEffects.Move) == DragDropEffects.None,
+            "Stale grid drag data is rejected");
+        dragged = preview.CreateTileDragData(0)!;
+        Check(Drop(preview, dragged, 0, DragDropEffects.Move) == DragDropEffects.None,
+            "Dropping a tile onto itself does not edit the grid");
+        Check(Drop(preview, dragged, 1, DragDropEffects.Copy) == DragDropEffects.None,
+            "A move cannot accidentally copy a grid tile");
+        Check(Drop(preview, dragged, 1, DragDropEffects.Move) == DragDropEffects.Move,
+            "Dropping onto an occupied cell swaps the two apps");
+        save.PerformClick();
+        Check(DeckSlots.At(config.GetDeck().Active.Shortcuts!, 1)?.Id == added.Id &&
+            config.GetDeck().Active.Shortcuts!.Length == 2, "Swapping preserves both apps without duplicates");
+        Check(Drop(preview, preview.CreateTileDragData(1)!, 5, DragDropEffects.Move) == DragDropEffects.Move,
+            "Grid tiles can be moved to a nonadjacent cell");
+        save.PerformClick();
+        var reloaded = AgentConfig.Load(configPath).GetDeck().Active.Shortcuts!;
+        Check(DeckSlots.At(reloaded, 5)?.Id == added.Id && DeckSlots.At(reloaded, 1) is null,
+            "Exact positions and empty cells survive saving and restarting");
+
+        var unknown = new DataObject();
+        unknown.SetData(GridPreview.ShortcutDragFormat, false, "not-in-the-library");
+        Check(Drop(preview, unknown, 3, DragDropEffects.Copy) == DragDropEffects.None && !save.Enabled,
+            "Unknown library drops are rejected without changing the saved state");
+        using var other = new GridPreview { CanReorder = true };
+        other.UpdateLayout(2, 4, reloaded, 0, -1);
+        Check(Drop(preview, other.CreateTileDragData(5)!, 3, DragDropEffects.Move) == DragDropEffects.None,
+            "Drag data from a different preview cannot move this grid");
+        var bounds = preview.GetSlotBounds(3);
+        var screenPoint = preview.PointToScreen(new Point(bounds.Left + 3, bounds.Top + 3));
+        var hovering = new DragEventArgs(preview.CreateTileDragData(5), 1, screenPoint.X, screenPoint.Y,
+            DragDropEffects.Move, DragDropEffects.None);
+        typeof(GridPreview).GetMethod("OnDragOver", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(preview, [hovering]);
+        typeof(GridPreview).GetMethod("OnDragLeave", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(preview, [EventArgs.Empty]);
+        Check(!save.Enabled && DeckSlots.At(config.GetDeck().Active.Shortcuts!, 5)?.Id == added.Id,
+            "Canceling a drag leaves the grid unchanged");
+        var third = (DeckShortcut)library.Items[0];
+        var thirdData = new DataObject();
+        thirdData.SetData(GridPreview.ShortcutDragFormat, false, third.Id);
+        Check(Drop(preview, thirdData, 5, DragDropEffects.Copy) == DragDropEffects.Copy,
+            "A library app can be placed on an occupied cell without losing its occupant");
+        save.PerformClick();
+        Check(config.GetDeck().Active.Shortcuts!.Length == 3 &&
+            DeckSlots.At(config.GetDeck().Active.Shortcuts!, 5)?.Id == third.Id &&
+            config.GetDeck().Active.Shortcuts!.Any(item => item.Id == added.Id),
+            "Placing onto an occupied cell preserves all shortcuts");
+
+        var full = Enumerable.Range(0, AgentConfig.MaxShortcuts)
+            .Select(index => new DeckShortcut(index.ToString(), $"App {index}", "windows", "", "app") { Slot = index }).ToList();
+        Check(!DeckSlots.Place(full, added, 20) && full.Count == AgentConfig.MaxShortcuts,
+            "Dropping cannot exceed the shortcut limit");
+        var old = DeckSlots.Normalize([new("a", "A", "", "", ""), new("b", "B", "", "", "")]);
+        Check(old[0].Slot == 0 && old[1].Slot == 1, "Existing sequential profiles keep their original order");
+    }
+
+    private static DragDropEffects Drop(GridPreview preview, IDataObject data, int slot, DragDropEffects allowed)
+    {
+        var bounds = preview.GetSlotBounds(slot);
+        var point = preview.PointToScreen(new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2));
+        var args = new DragEventArgs(data, 1, point.X, point.Y, allowed, DragDropEffects.None);
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(GridPreview).GetMethod("OnDragEnter", flags)!.Invoke(preview, [args]);
+        typeof(GridPreview).GetMethod("OnDragOver", flags)!.Invoke(preview, [args]);
+        typeof(GridPreview).GetMethod("OnDragDrop", flags)!.Invoke(preview, [args]);
+        return args.Effect;
+    }
 
     private static bool Command(Form form, Keys keys)
     {
@@ -127,8 +220,14 @@ internal static class Program
                 Require(parent.ClientRectangle.Contains(child.Bounds),
                     $"Control '{child.Text}' stays inside its card at {root.Size}");
                 foreach (var sibling in children.Where(item => item != child))
+                {
+                    // The cue label intentionally overlays the empty native
+                    // text box so it also renders in offscreen snapshots.
+                    if (child.Name == "ShortcutSearch" && sibling.Name == "ShortcutSearchHint" ||
+                        child.Name == "ShortcutSearchHint" && sibling.Name == "ShortcutSearch") continue;
                     Require(!child.Bounds.IntersectsWith(sibling.Bounds),
                         $"Controls '{child.Text}' and '{sibling.Text}' don't overlap");
+                }
             }
         }
         Console.WriteLine($"PASS Layout containment and overlap checks at {root.Size}");

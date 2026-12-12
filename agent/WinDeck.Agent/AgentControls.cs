@@ -29,6 +29,10 @@ internal sealed class DeckPageViewport : Panel
 internal sealed class DeckActionButton : Button
 {
     private readonly DeckButtonInput _input;
+    [System.ComponentModel.DefaultValue(DeckGlyph.None)]
+    public DeckGlyph Glyph { get; set; }
+    [System.ComponentModel.DefaultValue(DeckGlyph.None)]
+    public DeckGlyph TrailingGlyph { get; set; }
 
     public DeckActionButton()
     {
@@ -45,8 +49,8 @@ internal sealed class DeckActionButton : Button
 internal sealed class DeckChoiceButton : RadioButton
 {
     private readonly DeckButtonInput _input;
-    [System.ComponentModel.DefaultValue(null)]
-    public string? Glyph { get; set; }
+    [System.ComponentModel.DefaultValue(DeckGlyph.None)]
+    public DeckGlyph Glyph { get; set; }
 
     public DeckChoiceButton()
     {
@@ -108,6 +112,7 @@ internal sealed class DeckButtonInput
 
 internal sealed class DeckSurface : Panel
 {
+    internal Color? SurfaceColor;
     public DeckSurface()
     {
         DoubleBuffered = true;
@@ -118,8 +123,10 @@ internal sealed class DeckSurface : Panel
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
+        if (Width < 2 || Height < 2) return;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var fill = new SolidBrush(AgentTheme.SurfaceRaised);
+        using Brush fill = SurfaceColor is { } color ? new SolidBrush(color)
+            : new LinearGradientBrush(ClientRectangle, Color.FromArgb(27, 39, 50), AgentTheme.SurfaceRaised, 55f);
         DeckPaint.PaintShape(e.Graphics, ClientRectangle, fill, LogicalToDeviceUnits(14), AgentTheme.Divider);
     }
 }
@@ -160,10 +167,14 @@ internal static class DeckPaint
 
     public static void Button(Graphics graphics, ButtonBase button, DeckButtonInput input, bool showFocusCues)
     {
+        if (button.Width < 2 || button.Height < 2) return;
         ButtonBackground(graphics, button);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var selected = button is RadioButton { Checked: true };
+        var navigation = button is DeckChoiceButton && button.TextAlign == ContentAlignment.MiddleLeft;
+        var primary = button.BackColor == AgentTheme.Accent || selected && !navigation;
         var color = selected ? button.FlatAppearance.CheckedBackColor : button.BackColor;
+        if (primary) color = AgentTheme.Accent;
         if (button.Enabled && input.Hovered)
         {
             color = input.Pressed
@@ -172,15 +183,20 @@ internal static class DeckPaint
         }
 
         var bounds = button.ClientRectangle;
-        var radius = button.LogicalToDeviceUnits(8);
-        using var fill = new SolidBrush(color);
-        Fill(graphics, bounds, fill, radius);
+        var radius = button.LogicalToDeviceUnits(9);
+        var top = primary ? AgentTheme.AccentHover : ControlPaint.Light(color, 0.06f);
+        using var fill = new LinearGradientBrush(bounds, top, color, 90f);
+        if (navigation && !selected && !input.Hovered)
+            Fill(graphics, bounds, fill, radius);
+        else
+            PaintShape(graphics, bounds, fill, radius,
+                primary ? AgentTheme.AccentHover : navigation ? AgentTheme.AccentSurface : AgentTheme.Divider);
         if (!button.Enabled)
         {
             using var muted = new SolidBrush(Color.FromArgb(65, AgentTheme.Background));
             Fill(graphics, bounds, muted, radius);
         }
-        if (selected && button is DeckChoiceButton { Glyph: not null })
+        if (selected && navigation)
         {
             Fill(graphics, new Rectangle(button.LogicalToDeviceUnits(3), button.LogicalToDeviceUnits(12),
                 button.LogicalToDeviceUnits(3), bounds.Height - button.LogicalToDeviceUnits(24)),
@@ -196,22 +212,47 @@ internal static class DeckPaint
             bounds.Top,
             bounds.Right - button.Padding.Right - 3,
             bounds.Bottom);
-        if (button is DeckChoiceButton { Glyph: { } glyph })
+        var glyph = button switch
         {
-            var glyphBounds = new Rectangle(button.LogicalToDeviceUnits(15), 0, button.LogicalToDeviceUnits(24), bounds.Height);
-            TextRenderer.DrawText(graphics, glyph, button.Font, glyphBounds, button.ForeColor,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            textBounds.X += button.LogicalToDeviceUnits(32);
-            textBounds.Width = Math.Max(0, textBounds.Width - button.LogicalToDeviceUnits(32));
+            DeckChoiceButton choice => choice.Glyph,
+            DeckActionButton action => action.Glyph,
+            _ => DeckGlyph.None,
+        };
+        var trailing = button is DeckActionButton actionButton ? actionButton.TrailingGlyph : DeckGlyph.None;
+        var tint = !button.Enabled ? AgentTheme.TextMuted : primary ? Color.White : button.ForeColor;
+        var iconSide = button.LogicalToDeviceUnits(18);
+        var iconGap = button.LogicalToDeviceUnits(9);
+        if (trailing != DeckGlyph.None)
+        {
+            var icon = new Rectangle(bounds.Right - button.LogicalToDeviceUnits(14) - iconSide,
+                (bounds.Height - iconSide) / 2, iconSide, iconSide);
+            DeckGlyphPainter.Draw(graphics, trailing, icon, tint);
+            textBounds.Width = Math.Max(0, icon.Left - iconGap - textBounds.Left);
         }
-        var alignment = button.TextAlign == ContentAlignment.MiddleLeft
+        if (glyph != DeckGlyph.None)
+        {
+            var left = button.LogicalToDeviceUnits(navigation ? 18 : 14);
+            if (button.TextAlign != ContentAlignment.MiddleLeft && trailing == DeckGlyph.None)
+            {
+                var textWidth = string.IsNullOrEmpty(button.Text) ? 0 : TextRenderer.MeasureText(graphics,
+                    button.Text, button.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+                left = Math.Max(button.LogicalToDeviceUnits(8), (bounds.Width - textWidth - iconSide - iconGap) / 2);
+            }
+            DeckGlyphPainter.Draw(graphics, glyph,
+                new Rectangle(left, (bounds.Height - iconSide) / 2, iconSide, iconSide), tint);
+            textBounds.X = left + iconSide + iconGap;
+            textBounds.Width = Math.Max(0, (trailing == DeckGlyph.None ? bounds.Right - button.LogicalToDeviceUnits(8)
+                : bounds.Right - button.LogicalToDeviceUnits(14) - iconSide - iconGap) - textBounds.X);
+        }
+        var alignment = button.TextAlign == ContentAlignment.MiddleLeft || glyph != DeckGlyph.None && trailing == DeckGlyph.None
             ? TextFormatFlags.Left
             : TextFormatFlags.HorizontalCenter;
-        var flags = alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+        var flags = alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+            TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
         flags |= TextFormatFlags.PreserveGraphicsClipping;
         if (!button.UseMnemonic) flags |= TextFormatFlags.NoPrefix;
         TextRenderer.DrawText(graphics, button.Text, button.Font, textBounds,
-            button.Enabled ? button.ForeColor : AgentTheme.TextMuted, flags);
+            tint, flags);
     }
 
     private static void ButtonBackground(Graphics graphics, ButtonBase button)
@@ -219,9 +260,9 @@ internal static class DeckPaint
         var color = AgentTheme.Surface;
         for (var parent = button.Parent; parent is not null; parent = parent.Parent)
         {
-            if (parent is DeckSurface)
+            if (parent is DeckSurface surface)
             {
-                color = AgentTheme.SurfaceRaised;
+                color = surface.SurfaceColor ?? AgentTheme.SurfaceRaised;
                 break;
             }
             if (parent.BackColor.A == 255)
@@ -238,7 +279,9 @@ internal static class DeckPaint
 internal sealed class ShortcutIconPainter
 {
     private readonly Control _owner;
-    private readonly Dictionary<DeckShortcut, Bitmap?> _images = new();
+    // Moving a tile changes its Slot, not its artwork. Avoid allocating a new
+    // bitmap for every position it visits while the editor is open.
+    private readonly Dictionary<(string Id, string Target, string Icon, string Name), Bitmap?> _images = new();
 
     public ShortcutIconPainter(Control owner)
     {
@@ -252,11 +295,12 @@ internal sealed class ShortcutIconPainter
 
     public void Draw(Graphics graphics, DeckShortcut shortcut, Rectangle bounds, Font font)
     {
-        if (!_images.TryGetValue(shortcut, out var image))
+        var key = (shortcut.Id, shortcut.Target, shortcut.Icon, shortcut.Name);
+        if (!_images.TryGetValue(key, out var image))
         {
-            _images.Add(shortcut, null);
-            _ = LoadAsync(shortcut);
-            image = _images[shortcut];
+            _images.Add(key, null);
+            _ = LoadAsync(shortcut, key);
+            image = _images[key];
         }
 
         if (image is not null)
@@ -274,13 +318,13 @@ internal sealed class ShortcutIconPainter
             TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
     }
 
-    private async Task LoadAsync(DeckShortcut shortcut)
+    private async Task LoadAsync(DeckShortcut shortcut, (string Id, string Target, string Icon, string Name) key)
     {
         var png = await ShortcutIcons.GetAsync(shortcut);
         if (_owner.IsDisposed || png is null) return;
         using var stream = new MemoryStream(png);
         using var source = Image.FromStream(stream);
-        _images[shortcut] = new Bitmap(source);
+        _images[key] = new Bitmap(source);
         _owner.Invalidate();
     }
 }
@@ -303,13 +347,13 @@ internal sealed class ShortcutLibraryList : ListBox
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        ItemHeight = LogicalToDeviceUnits(40);
+        ItemHeight = LogicalToDeviceUnits(29);
     }
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
         base.OnDpiChangedAfterParent(e);
-        ItemHeight = LogicalToDeviceUnits(40);
+        ItemHeight = LogicalToDeviceUnits(29);
     }
 
     protected override void OnDrawItem(DrawItemEventArgs e)
@@ -335,10 +379,19 @@ internal sealed class ShortcutLibraryList : ListBox
 internal sealed class GridPreview : Control
 {
     internal const string ShortcutDragFormat = "WinDeck.Shortcut";
+    internal const string TileDragFormat = "WinDeck.GridTile";
+    private sealed record TileDrag(Guid Owner, string Id, int Slot);
+    private readonly Guid _dragOwner = Guid.NewGuid();
+    private Point? _dragStart;
+    private int _pressedSlot = -1;
+    private int _dragSource = -1;
+    private bool _dragging;
+    internal bool CanReorder;
+    internal Func<string, bool>? AcceptShortcut;
     private static readonly Color PhoneBackground = Color.Black;
-    private static readonly Color TileBorder = Color.FromArgb(42, 45, 50);
-    private static readonly Color TileTop = Color.FromArgb(31, 34, 38);
-    private static readonly Color TileBottom = Color.FromArgb(21, 23, 26);
+    private static readonly Color TileBorder = Color.FromArgb(38, 49, 61);
+    private static readonly Color TileTop = Color.FromArgb(29, 40, 51);
+    private static readonly Color TileBottom = Color.FromArgb(15, 23, 31);
     private static readonly Color SelectedBorder = Color.FromArgb(47, 139, 255);
     private int _rows = 2;
     private int _columns = 4;
@@ -352,6 +405,7 @@ internal sealed class GridPreview : Control
     public event Action<int>? SlotSelected;
     public event Action<int>? SlotActivated;
     public event Action<int, string>? ShortcutDropped;
+    public event Action<string, int>? ShortcutMoved;
 
     public GridPreview()
     {
@@ -374,8 +428,8 @@ internal sealed class GridPreview : Control
         _selection = selection;
         _hoverSlot = -1;
         _dropSlot = -1;
-        var selectedName = selection >= 0 && selection < shortcuts.Count ? shortcuts[selection].Name : "Empty slot";
-        AccessibleName = $"Phone preview: {rows} rows and {columns} columns. {selectedName}. Use arrow keys to select a tile.";
+        var selectedName = DeckSlots.At(shortcuts, selection)?.Name ?? "Empty slot";
+        AccessibleName = $"Phone preview: {rows} rows and {columns} columns. {selectedName}. Drag tiles to move them, or use arrow keys to select a tile.";
         Invalidate();
     }
 
@@ -389,8 +443,8 @@ internal sealed class GridPreview : Control
         var shadow = phone;
         shadow.Offset(0, Scale(phone, 7));
         DeckPaint.Fill(graphics, shadow, Color.FromArgb(44, Color.Black), Scale(phone, 23));
-        using var frame = new SolidBrush(Color.FromArgb(10, 13, 18));
-        DeckPaint.PaintShape(graphics, phone, frame, Scale(phone, 23), Color.FromArgb(59, 71, 91));
+        using var frame = new LinearGradientBrush(phone, Color.FromArgb(32, 44, 57), Color.FromArgb(17, 25, 34), 90f);
+        DeckPaint.PaintShape(graphics, phone, frame, Scale(phone, 23), Color.FromArgb(67, 82, 99));
         DeckPaint.Fill(graphics, screen, PhoneBackground, Scale(phone, 17));
         if (Focused && ShowFocusCues)
             ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(phone, 2, 2),
@@ -400,10 +454,10 @@ internal sealed class GridPreview : Control
         using var labelFont = new Font("Segoe UI", Scale(phone, 10), FontStyle.Regular, GraphicsUnit.Pixel);
         using var iconFont = new Font("Segoe UI Semibold", Scale(phone, 16), FontStyle.Regular, GraphicsUnit.Pixel);
         var pageSize = _rows * _columns;
-        if (_shortcuts.Count > pageSize)
+        if (DeckSlots.Extent(_shortcuts) > pageSize)
         {
             var pager = new Rectangle(screen.Left, phone.Bottom - Scale(phone, 18), screen.Width, Scale(phone, 11));
-            var pageCount = (_shortcuts.Count + pageSize - 1) / pageSize;
+            var pageCount = (DeckSlots.Extent(_shortcuts) + pageSize - 1) / pageSize;
             DrawText(graphics, $"‹   {_page + 1} / {pageCount}   ›", labelFont, pager, AgentTheme.TextSecondary);
         }
         for (var slot = 0; slot < _rows * _columns; slot++)
@@ -411,7 +465,7 @@ internal sealed class GridPreview : Control
             var index = _page * _rows * _columns + slot;
             var bounds = SlotBounds(phone, slot);
             if (bounds.Width <= 0 || bounds.Height <= 0) continue;
-            var shortcut = index < _shortcuts.Count ? _shortcuts[index] : null;
+            var shortcut = DeckSlots.At(_shortcuts, index);
             var selected = index == _selection || index == _dropSlot;
             var radius = Scale(phone, 12);
             var border = selected ? SelectedBorder : index == _hoverSlot ? AgentTheme.SurfaceHover : TileBorder;
@@ -446,6 +500,13 @@ internal sealed class GridPreview : Control
             DrawText(graphics, shortcut.Name, labelFont, label, AgentTheme.TextPrimary);
             using var dot = new SolidBrush(selected ? SelectedBorder : Color.FromArgb(116, 120, 129));
             graphics.FillEllipse(dot, face.Left + (face.Width - dotSize) / 2, dotTop, dotSize, dotSize);
+            if (index == _dragSource)
+                DeckPaint.Fill(graphics, bounds, Color.FromArgb(130, PhoneBackground), radius);
+            if (index == _dropSlot)
+            {
+                using var outline = new Pen(AgentTheme.AccentHover, Math.Max(2, Scale(phone, 2)));
+                graphics.DrawRoundedRectangle(outline, Rectangle.Inflate(bounds, -1, -1), new Size(radius, radius));
+            }
         }
     }
 
@@ -496,8 +557,7 @@ internal sealed class GridPreview : Control
         switch (profile)
         {
             case 0:
-                graphics.DrawRectangle(pen, x, y + side / 3, side, side * 2 / 3);
-                graphics.DrawRectangle(pen, x + side / 3, y, side / 3, side / 3);
+                DeckGlyphPainter.Draw(graphics, DeckGlyph.Grid, new Rectangle(x, y, side, side), color);
                 break;
             case 1:
                 graphics.DrawEllipse(pen, x, y, side, side);
@@ -552,7 +612,7 @@ internal sealed class GridPreview : Control
 
     private Rectangle SlotBounds(Rectangle phone, int slot)
     {
-        var padding = Scale(phone, 50);
+        var padding = Scale(phone, 36);
         var gap = Scale(phone, 10);
         var top = phone.Top + Scale(phone, 51);
         var width = (phone.Width - 2 * padding - (_columns - 1) * gap) / _columns;
@@ -568,7 +628,8 @@ internal sealed class GridPreview : Control
         var phone = PhoneBounds();
         for (var slot = 0; slot < _rows * _columns; slot++)
         {
-            if (SlotBounds(phone, slot).Contains(point)) return _page * _rows * _columns + slot;
+            var index = _page * _rows * _columns + slot;
+            if (index < DeckSlots.Capacity && SlotBounds(phone, slot).Contains(point)) return index;
         }
         return -1;
     }
@@ -580,17 +641,93 @@ internal sealed class GridPreview : Control
         var index = FindSlot(e.Location);
         if (index < 0) return;
         Focus();
-        SlotActivated?.Invoke(index);
+        SlotSelected?.Invoke(index);
+        _pressedSlot = index;
+        _dragStart = e.Location;
+        Capture = true;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (e.Button == MouseButtons.Left && _dragStart is Point start &&
+            !new Rectangle(start.X - SystemInformation.DragSize.Width / 2,
+                start.Y - SystemInformation.DragSize.Height / 2,
+                SystemInformation.DragSize.Width, SystemInformation.DragSize.Height).Contains(e.Location) &&
+            CreateTileDragData(_pressedSlot) is { } data)
+        {
+            _dragStart = null;
+            _dragSource = _pressedSlot;
+            _dragging = true;
+            Invalidate();
+            try { DoDragDrop(data, DragDropEffects.Move); }
+            finally
+            {
+                _dragging = false;
+                _pressedSlot = _dragSource = _dropSlot = -1;
+                Capture = false;
+                Invalidate();
+            }
+            return;
+        }
         var slot = FindSlot(e.Location);
         if (_hoverSlot == slot) return;
         _hoverSlot = slot;
         Cursor = slot >= 0 ? Cursors.Hand : Cursors.Default;
         Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        var slot = _pressedSlot;
+        _dragStart = null;
+        _pressedSlot = -1;
+        Capture = false;
+        if (!_dragging && e.Button == MouseButtons.Left && slot >= 0 && FindSlot(e.Location) == slot &&
+            DeckSlots.At(_shortcuts, slot) is null)
+            SlotActivated?.Invoke(slot);
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (Capture || _dragging) return;
+        _dragStart = null;
+        _pressedSlot = -1;
+    }
+
+    internal Rectangle GetSlotBounds(int index)
+        => index / (_rows * _columns) == _page
+            ? SlotBounds(PhoneBounds(), index % (_rows * _columns))
+            : Rectangle.Empty;
+
+    internal DataObject? CreateTileDragData(int slot)
+    {
+        if (!CanReorder || DeckSlots.At(_shortcuts, slot) is not { } shortcut || shortcut.Id.Length == 0)
+            return null;
+        var data = new DataObject();
+        data.SetData(TileDragFormat, false, $"{_dragOwner:N}\n{slot}\n{shortcut.Id}");
+        return data;
+    }
+
+    private TileDrag? ReadTileDrag(IDataObject? data)
+    {
+        if (!CanReorder || data?.GetData(TileDragFormat) is not string value) return null;
+        var parts = value.Split('\n', 3);
+        if (parts.Length != 3 || !Guid.TryParseExact(parts[0], "N", out var owner) || owner != _dragOwner ||
+            !int.TryParse(parts[1], out var slot) || DeckSlots.At(_shortcuts, slot)?.Id != parts[2]) return null;
+        return new TileDrag(owner, parts[2], slot);
+    }
+
+    private DragDropEffects DropEffect(IDataObject? data, int slot, DragDropEffects allowed)
+    {
+        if (slot is < 0 or >= DeckSlots.Capacity) return DragDropEffects.None;
+        if (ReadTileDrag(data) is { } drag)
+            return drag.Slot != slot ? allowed & DragDropEffects.Move : DragDropEffects.None;
+        if (data?.GetData(ShortcutDragFormat) is string id && AcceptShortcut?.Invoke(id) == true)
+            return allowed & DragDropEffects.Copy;
+        return DragDropEffects.None;
     }
 
     protected override void OnMouseLeave(EventArgs e)
@@ -647,10 +784,9 @@ internal sealed class GridPreview : Control
 
     protected override void OnDragOver(DragEventArgs e)
     {
-        var slot = e.Data?.GetDataPresent(ShortcutDragFormat) == true
-            ? FindSlot(PointToClient(new Point(e.X, e.Y)))
-            : -1;
-        e.Effect = slot >= 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        var slot = FindSlot(PointToClient(new Point(e.X, e.Y)));
+        e.Effect = DropEffect(e.Data, slot, e.AllowedEffect);
+        if (e.Effect == DragDropEffects.None) slot = -1;
         if (_dropSlot == slot) return;
         _dropSlot = slot;
         Invalidate();
@@ -666,9 +802,13 @@ internal sealed class GridPreview : Control
     protected override void OnDragDrop(DragEventArgs e)
     {
         var index = FindSlot(PointToClient(new Point(e.X, e.Y)));
+        e.Effect = DropEffect(e.Data, index, e.AllowedEffect);
         _dropSlot = -1;
         Invalidate();
-        if (index >= 0 && e.Data?.GetData(ShortcutDragFormat) is string id) ShortcutDropped?.Invoke(index, id);
+        if (e.Effect == DragDropEffects.Move && ReadTileDrag(e.Data) is { } drag)
+            ShortcutMoved?.Invoke(drag.Id, index);
+        else if (e.Effect == DragDropEffects.Copy && e.Data?.GetData(ShortcutDragFormat) is string id)
+            ShortcutDropped?.Invoke(index, id);
     }
 }
 

@@ -74,6 +74,12 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern uint SendInput(uint inputCount, Input[] inputs, int sizeOfInput);
 
+    [DllImport("user32.dll")]
+    internal static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    internal static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
+
     internal static void UseDarkTitleBar(nint window)
     {
         if (SystemInformation.HighContrast) return;

@@ -38,10 +38,13 @@ time it starts (or when you pick **Show pairing code…** from the tray menu).
 
 ### Desktop workspace
 
-- **Connection** walks you through pairing, with a copyable code, manual
-  connection address, paired-device list and connection troubleshooting.
+- **Connection** walks you through Wi-Fi pairing, with a copyable code,
+  paired-device list and connection troubleshooting. There is no manual address entry.
 - **Deck editor** lets you search PC apps or web links and drag them onto the
-  phone preview. Select a tile to move or remove it.
+  phone preview. Hold and drag a preview tile to move it to any cell; dropping
+  onto another tile swaps them. Empty cells keep their positions on the phone
+  and after restarting. Adding from the library to an occupied cell moves the
+  old occupant to the next free cell instead of deleting it.
 - **Save & use profile** saves and activates your changes; they sync when your
   phone connects. **Discard changes** restores the saved version. The window
   warns before closing with unsaved edits.
@@ -60,7 +63,7 @@ dotnet run --project agent/WinDeck.Agent.UiChecks -- "$env:TEMP\opencode\win-dec
 
 1. Run the agent on the PC. Allow it through the Windows Firewall prompt.
 2. On the phone, tap **Connect** at the right end of the top bar.
-3. Tap **Find my PC** (or type the address shown by the agent) and select the PC.
+3. Tap **Find my PC** and select the PC found on your Wi-Fi network.
 4. Enter the 6-digit code from the agent window and tap **Pair**.
 
 The button turns green and reads **Connected** once the link is up. The top bar

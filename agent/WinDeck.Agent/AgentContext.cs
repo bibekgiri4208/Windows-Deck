@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 
 namespace WinDeck.Agent;
 
@@ -99,11 +98,6 @@ internal sealed class AgentContext : ApplicationContext
             null,
             (_, _) => ShowPairing());
 
-        var copyItem = new ToolStripMenuItem(
-            "Copy agent address",
-            null,
-            (_, _) => CopyAddress());
-
         var configItem = new ToolStripMenuItem(
             "Open config folder",
             null,
@@ -124,7 +118,6 @@ internal sealed class AgentContext : ApplicationContext
             new ToolStripSeparator(),
             showItem,
             pairItem,
-            copyItem,
             configItem,
             chromeItem,
             new ToolStripSeparator(),
@@ -153,18 +146,6 @@ internal sealed class AgentContext : ApplicationContext
             _pairedItem.Text = devices.Length == 0
                 ? "No paired devices yet"
                 : $"{devices.Length} paired {(devices.Length == 1 ? "device" : "devices")}";
-        }
-    }
-
-    private void CopyAddress()
-    {
-        try
-        {
-            Clipboard.SetText(AgentNetwork.BuildPrimaryAddress(_config.Port));
-        }
-        catch (ExternalException)
-        {
-            // Clipboard was locked by another app.
         }
     }
 

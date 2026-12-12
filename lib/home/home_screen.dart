@@ -237,6 +237,7 @@ class _HomeScreenState extends State<HomeScreen>
                 'id': item.id,
                 'name': item.name,
                 'icon': item.icon,
+                'slot': item.slot,
                 if (icons[item.id] case final png?)
                   'iconPng': base64Encode(png),
               },
@@ -379,7 +380,12 @@ class _HomeScreenState extends State<HomeScreen>
       );
     }
 
-    final shortcut = _shortcutTiles?[index];
+    final shortcut = _shortcutTiles
+        ?.where((shortcut) => shortcut.slot == index)
+        .firstOrNull;
+    if (_shortcutTiles != null && shortcut == null) {
+      return const _EmptyAppSlot();
+    }
     final app = shortcut == null
         ? _productivityApps[index]
         : _DeckApp.shortcut(shortcut, _shortcutIcons[shortcut.id]);
@@ -458,8 +464,13 @@ class _HomeScreenState extends State<HomeScreen>
 
                 final horizontalPadding = (width * 0.035).clamp(0.0, 48.0);
                 final productivity = _selectedProfile == _productivityProfile;
-                final appCount =
-                    _shortcutTiles?.length ?? _productivityApps.length;
+                final appCount = _shortcutTiles == null
+                    ? _productivityApps.length
+                    : _shortcutTiles!.fold<int>(
+                        0,
+                        (extent, shortcut) =>
+                            math.max(extent, shortcut.slot + 1),
+                      );
                 final pageCount = (appCount / _gridLayout.slots).ceil();
                 final showPager = productivity && pageCount > 1;
                 final page = _shortcutPage;

@@ -126,6 +126,8 @@ internal sealed class AgentConfig
         {
             throw new ArgumentException("This profile has an unsupported grid or shortcut count.");
         }
+        if (profile.Shortcuts is { } shortcuts)
+            profile = profile with { Shortcuts = DeckSlots.Normalize(shortcuts) };
 
         lock (_gate)
         {

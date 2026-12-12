@@ -335,7 +335,8 @@ void main() {
 
     expect(find.text('PC CONNECTION'), findsOneWidget);
     expect(find.text('Find my PC'), findsOneWidget);
-    expect(find.text('CONNECT BY ADDRESS'), findsOneWidget);
+    expect(find.text('CONNECT BY ADDRESS'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
 
     await tester.tap(find.byTooltip('Close PC panel'));
     await tester.pumpAndSettle();
@@ -742,31 +743,84 @@ void main() {
     },
   );
 
+  testWidgets('dragged shortcut positions keep gaps online and offline', (
+    tester,
+  ) async {
+    final storage = _mockStorage();
+    final service = _ShortcutTestService();
+    addTearDown(service.dispose);
+    await tester.pumpWidget(MaterialApp(home: HomeScreen(pcService: service)));
+    service.debugApplyTelemetry(
+      PcTelemetry.fromJson({
+        'activeProfileId': 'work',
+        'appGrid': {'rows': 2, 'columns': 4, 'revision': 'positioned'},
+        'shortcuts': [
+          {'id': 'a', 'name': 'Top app', 'icon': 'app', 'slot': 1},
+          {'id': 'b', 'name': 'Bottom app', 'icon': 'app', 'slot': 7},
+        ],
+      }),
+    );
+    await tester.pumpAndSettle();
+
+    Finder card(String name) => find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == name,
+    );
+    final top = tester.getRect(card('Top app'));
+    final bottom = tester.getRect(card('Bottom app'));
+    expect(find.byKey(const ValueKey('empty-app-slot')), findsNWidgets(6));
+    expect(bottom.left, greaterThan(top.right));
+    expect(bottom.top, greaterThan(top.bottom));
+    await tester.tap(find.text('Bottom app'));
+    await tester.pumpAndSettle();
+    expect(service.launchedIds, ['b']);
+    final cached = jsonDecode(storage['grid.shortcuts']!) as List;
+    expect(cached.map((item) => item['slot']), [1, 7]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final offline = PcService();
+    addTearDown(offline.dispose);
+    await tester.pumpWidget(MaterialApp(home: HomeScreen(pcService: offline)));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(card('Top app')), top);
+    expect(tester.getRect(card('Bottom app')), bottom);
+    expect(find.byKey(const ValueKey('empty-app-slot')), findsNWidgets(6));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('PC panel fits above the keyboard on a small phone', (
     tester,
   ) async {
+    _mockStorage();
     tester.view.physicalSize = const Size(640, 360);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(const WinDeckApp());
+    final service = _PairingTestService();
+    addTearDown(service.dispose);
+    await tester.pumpWidget(MaterialApp(home: HomeScreen(pcService: service)));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('PC connection'));
     await tester.pumpAndSettle();
 
-    // Simulate the soft keyboard opening while the address field is focused.
+    final pin = find.byType(TextField);
+    await tester.ensureVisible(pin);
+    await tester.showKeyboard(pin);
+    // Pairing codes are the only connection input, even above the keyboard.
     tester.view.viewInsets = const FakeViewPadding(bottom: 160);
     addTearDown(tester.view.resetViewInsets);
     await tester.pumpAndSettle();
 
     expect(find.text('Find my PC'), findsOneWidget);
 
-    await tester.enterText(find.byType(TextField).last, '192.168.1.25');
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('CONNECT BY ADDRESS'), findsNothing);
+    await tester.enterText(pin, '123456');
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('pairing stays editable when the keyboard leaves a short space', (

@@ -6,12 +6,12 @@ namespace WinDeck.Agent;
 internal sealed partial class AgentForm : Form
 {
     private const int SidebarWidth = 208;
-    private const int PageWidth = 900;
+    private const int PageWidth = 1232;
     private const int PageHeight = 700;
     private const int PagePadding = 28;
     private const int ContentWidth = PageWidth - 2 * PagePadding;
-    private const int MinimumPageWidth = 760;
-    private const int WindowHeight = 752;
+    private const int MinimumPageWidth = 920;
+    private const int WindowHeight = 800;
 
     private readonly AgentConfig _config;
     private readonly Panel _workspace = new()
@@ -38,11 +38,8 @@ internal sealed partial class AgentForm : Form
     private readonly Label _pairHint = Caption("", new Rectangle(22, 119, ContentWidth - 44, 30), AgentTheme.Small);
     private readonly Button _pairButton = ActionButton("", primary: true);
     private readonly Button _copyPin = ActionButton("Copy code");
-    private readonly Label _address = Caption("", new Rectangle(20, 44, ContentWidth - 200, 38), AgentTheme.Mono);
-    private readonly Button _copyAddress = ActionButton("Copy address");
-    private readonly System.Windows.Forms.Timer _addressTimer = new() { Interval = 2500 };
+    private readonly System.Windows.Forms.Timer _statusTimer = new() { Interval = 2500 };
     private readonly ToolTip _tooltips = new();
-    private readonly Bitmap _logo = AgentIcons.App.ToBitmap();
 
     public AgentForm(AgentConfig config, Action openConfigFolder)
     {
@@ -55,7 +52,8 @@ internal sealed partial class AgentForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleDimensions = new SizeF(96f, 96f);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(SidebarWidth + PageWidth, WindowHeight);
+        FormBorderStyle = FormBorderStyle.None;
+        ClientSize = new Size(SidebarWidth + PageWidth, WindowHeight + 28);
         MinimumSize = new Size(948, 540);
         DoubleBuffered = true;
         BackColor = AgentTheme.Surface;
@@ -63,7 +61,7 @@ internal sealed partial class AgentForm : Form
 
         var frame = new TableLayoutPanel
         {
-            Size = ClientSize,
+            Size = new Size(ClientSize.Width, WindowHeight),
             Dock = DockStyle.Fill,
             ColumnCount = 2,
             RowCount = 1,
@@ -86,14 +84,13 @@ internal sealed partial class AgentForm : Form
         frame.Controls.Add(sidebar, 0, 0);
         frame.Controls.Add(_workspace, 1, 0);
         Controls.Add(frame);
+        BuildWindowChrome();
         RefreshPairing();
-        RefreshAddresses();
-        _addressTimer.Tick += (_, _) =>
+        _statusTimer.Tick += (_, _) =>
         {
-            RefreshAddresses();
             RefreshActiveProfile();
         };
-        _addressTimer.Start();
+        _statusTimer.Start();
         ResumeLayout();
     }
 
@@ -106,11 +103,9 @@ internal sealed partial class AgentForm : Form
             Size = new Size(SidebarWidth, WindowHeight),
             BackColor = AgentTheme.Background,
         };
-        var logo = new PictureBox
+        var logo = new DeckBrandMark
         {
-            Image = _logo,
-            SizeMode = PictureBoxSizeMode.Zoom,
-            Bounds = new Rectangle(20, 28, 34, 34),
+            Bounds = new Rectangle(25, 32, 28, 28),
             TabStop = false,
         };
         var name = Caption("Win Deck", new Rectangle(64, 24, 130, 26), AgentTheme.Title, AgentTheme.TextPrimary);
@@ -122,8 +117,8 @@ internal sealed partial class AgentForm : Form
         var editorNav = Choice("Deck editor");
         editorNav.Name = "EditorNavigation";
         _connectionNav.Name = "ConnectionNavigation";
-        ((DeckChoiceButton)editorNav).Glyph = "▦";
-        ((DeckChoiceButton)_connectionNav).Glyph = "↔";
+        ((DeckChoiceButton)editorNav).Glyph = DeckGlyph.Layers;
+        ((DeckChoiceButton)_connectionNav).Glyph = DeckGlyph.Connection;
         editorNav.Bounds = new Rectangle(0, 0, 184, 46);
         _connectionNav.Bounds = new Rectangle(0, 54, 184, 46);
         foreach (var item in new[] { editorNav, _connectionNav })
@@ -149,10 +144,10 @@ internal sealed partial class AgentForm : Form
         else _connectionNav.Checked = true;
 
         var configFolder = ActionButton("Open config folder");
+        SetGlyph(configFolder, DeckGlyph.Folder);
         configFolder.Bounds = new Rectangle(12, WindowHeight - 54, 184, 38);
         configFolder.TextAlign = ContentAlignment.MiddleLeft;
-        configFolder.Padding = new Padding(12, 0, 0, 0);
-        configFolder.BackColor = AgentTheme.Background;
+        configFolder.Padding = Padding.Empty;
         configFolder.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
         configFolder.Click += (_, _) => openConfigFolder();
         _serverStatus.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
@@ -218,11 +213,6 @@ internal sealed partial class AgentForm : Form
             var (pin, _) = _config.GetPairingStatus();
             if (pin is not null) CopyText(pin, _copyPin, "Code copied");
         };
-        _copyAddress.Bounds = new Rectangle(ContentWidth - 166, 44, 146, 38);
-        _copyAddress.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        _copyAddress.Click += (_, _) => CopyAddress();
-        _address.TextAlign = ContentAlignment.MiddleLeft;
-        _address.ForeColor = AgentTheme.TextPrimary;
         var devices = new DeckSurface
         {
             Bounds = new Rectangle(PagePadding, 406, ContentWidth, 92),
@@ -232,21 +222,12 @@ internal sealed partial class AgentForm : Form
             Caption("Paired devices", new Rectangle(20, 14, ContentWidth - 40, 25), AgentTheme.BodyStrong, AgentTheme.TextPrimary),
             _pairedDevices,
         ]);
-        var network = new DeckSurface
-        {
-            Bounds = new Rectangle(PagePadding, 514, ContentWidth, 108),
-            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-        };
-        network.Controls.AddRange([
-            Caption("Manual connection address", new Rectangle(20, 14, ContentWidth - 40, 25), AgentTheme.BodyStrong, AgentTheme.TextPrimary),
-            _address, _copyAddress,
-        ]);
         var help = ActionButton("Can't find your PC?");
-        help.Bounds = new Rectangle(PagePadding, 638, 190, 36);
+        help.Bounds = new Rectangle(PagePadding, 518, 190, 36);
         help.Click += (_, _) => MessageBox.Show(this,
             $"1. Connect your phone and PC to the same Wi-Fi or LAN.\n\n" +
-            $"2. Allow Win Deck Agent through Windows Firewall on private networks (port {_config.Port}).\n\n" +
-            "3. Turn off a VPN or guest-network isolation, or enter the manual connection address on your phone.\n\n" +
+            $"2. Allow Win Deck Agent through Windows Firewall on private networks (ports {_config.Port} and {_config.DiscoveryPort}).\n\n" +
+            "3. Avoid guest Wi-Fi or network isolation, then tap Find my PC on your phone and enter the pairing code.\n\n" +
             "Use Win Deck only on a trusted local network. Do not forward its port to the internet.",
             "Connection help", MessageBoxButtons.OK, MessageBoxIcon.Information);
         _connectionStatus.TextAlign = ContentAlignment.MiddleRight;
@@ -254,7 +235,7 @@ internal sealed partial class AgentForm : Form
         [
             Caption("Connection", new Rectangle(PagePadding, 24, ContentWidth - 220, 46), AgentTheme.Display, AgentTheme.TextPrimary),
             Caption("A quick setup. A wireless control center.", new Rectangle(PagePadding, 76, ContentWidth, 26)),
-            _connectionStatus, steps, pairing, devices, network, help,
+            _connectionStatus, steps, pairing, devices, help,
         ]);
     }
 
@@ -340,21 +321,6 @@ internal sealed partial class AgentForm : Form
         }
     }
 
-    private void RefreshAddresses()
-    {
-        var addresses = AgentNetwork.GetAddresses(_config.Port);
-        if (_address.Text != addresses[0])
-        {
-            _address.Text = addresses[0];
-            _copyAddress.Text = "Copy address";
-        }
-
-        _tooltips.SetToolTip(_address, string.Join(Environment.NewLine, addresses));
-    }
-
-    private void CopyAddress()
-        => CopyText(_address.Text, _copyAddress, "Address copied");
-
     private static void CopyText(string text, Button button, string success)
     {
         try
@@ -383,6 +349,19 @@ internal sealed partial class AgentForm : Form
             primary ? AgentTheme.AccentPressed : AgentTheme.AccentSurface);
         return button;
     }
+
+    private static void SetGlyph(ButtonBase button, DeckGlyph glyph, DeckGlyph trailing = DeckGlyph.None)
+    {
+        if (button is DeckActionButton action)
+        {
+            action.Glyph = glyph;
+            action.TrailingGlyph = trailing;
+        }
+        else if (button is DeckChoiceButton choice) choice.Glyph = glyph;
+    }
+
+    private static Control Glyph(DeckGlyph glyph, Rectangle bounds)
+        => new DeckGlyphView(glyph) { Bounds = bounds, ForeColor = AgentTheme.TextPrimary, TabStop = false };
 
     private static RadioButton Choice(string text)
     {
@@ -492,11 +471,10 @@ internal sealed partial class AgentForm : Form
     {
         if (disposing)
         {
-            _addressTimer.Dispose();
+            _statusTimer.Dispose();
             _tooltips.Dispose();
         }
 
         base.Dispose(disposing);
-        if (disposing) _logo.Dispose();
     }
 }

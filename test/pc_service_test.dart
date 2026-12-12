@@ -2,6 +2,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:win_deck/pc/pc_service.dart';
 
 void main() {
+  test('shortcut slots preserve gaps and support old sequential decks', () {
+    final old = parsePcShortcuts([
+      {'id': 'a', 'name': 'A', 'icon': 'app'},
+      {'id': 'b', 'name': 'B', 'icon': 'app'},
+    ])!;
+    expect(old.map((item) => item.slot), [0, 1]);
+    final positioned = parsePcShortcuts([
+      {'id': 'a', 'name': 'A', 'icon': 'app', 'slot': 2},
+      {'id': 'b', 'name': 'B', 'icon': 'app', 'slot': 12},
+    ])!;
+    expect(positioned.map((item) => item.slot), [2, 12]);
+    for (final slot in [-1, 30, '3', 2]) {
+      expect(
+        parsePcShortcuts([
+          {'id': 'a', 'name': 'A', 'icon': 'app', 'slot': 2},
+          {'id': 'b', 'name': 'B', 'icon': 'app', 'slot': slot},
+        ]),
+        isNull,
+      );
+    }
+  });
+
   test('parses the agent telemetry payload', () {
     final telemetry = PcTelemetry.fromJson({
       'machine': 'DESKTOP-TEST',

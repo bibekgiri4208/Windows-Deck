@@ -8,10 +8,11 @@ namespace WinDeck.Agent;
 
 internal sealed record DeckShortcut(string Id, string Name, string Kind, string Target, string Icon)
 {
+    public int? Slot { get; init; }
     public override string ToString() => Kind is "chrome" or "chrome-link" ? $"{Name}  ·  Chrome" : Name;
 }
 
-internal sealed record ShortcutTile(string Id, string Name, string Icon);
+internal sealed record ShortcutTile(string Id, string Name, string Icon, int Slot);
 
 internal static class ShortcutCatalog
 {

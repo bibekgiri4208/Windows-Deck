@@ -9,7 +9,7 @@ import 'pc_store.dart';
 /// Connection lifecycle for the WinDeck Windows agent.
 enum PcConnectionState { idle, discovering, connecting, pairing, connected }
 
-/// A PC that answered a discovery probe, or a manually entered address.
+/// A PC found by Wi-Fi discovery, or restored after code pairing.
 class PcDevice {
   const PcDevice({
     required this.name,
@@ -105,7 +105,7 @@ class PcGpu {
 }
 
 typedef PcAppGrid = ({int rows, int columns, String revision});
-typedef PcShortcut = ({String id, String name, String icon});
+typedef PcShortcut = ({String id, String name, String icon, int slot});
 typedef PcGridProfile = ({String id, String name});
 
 List<PcGridProfile> _parsePcProfiles(Object? value) {
@@ -122,20 +122,26 @@ List<PcShortcut>? parsePcShortcuts(Object? value) {
   if (value is! List || value.length > 15) return null;
   final shortcuts = <PcShortcut>[];
   final ids = <String>{};
+  final slots = <int>{};
   for (final item in value) {
     if (item is! Map) return null;
     final id = item['id'];
     final name = item['name'];
     final icon = item['icon'];
+    final slot = item['slot'] ?? shortcuts.length;
     if (id is! String ||
         id.isEmpty ||
         !ids.add(id) ||
         name is! String ||
         name.trim().isEmpty ||
-        icon is! String) {
+        icon is! String ||
+        slot is! int ||
+        slot < 0 ||
+        slot >= 30 ||
+        !slots.add(slot)) {
       return null;
     }
-    shortcuts.add((id: id, name: name, icon: icon));
+    shortcuts.add((id: id, name: name, icon: icon, slot: slot));
   }
   return List.unmodifiable(shortcuts);
 }

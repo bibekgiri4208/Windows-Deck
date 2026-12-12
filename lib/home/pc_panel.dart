@@ -31,7 +31,6 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
   late final Animation<double> _scale;
 
   final TextEditingController _pinController = TextEditingController();
-  final TextEditingController _addressController = TextEditingController();
 
   @override
   void initState() {
@@ -52,7 +51,6 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
   @override
   void dispose() {
     _pinController.dispose();
-    _addressController.dispose();
     _entry.dispose();
     super.dispose();
   }
@@ -310,28 +308,9 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
           const SizedBox(height: 22),
           _PairingCard(controller: _pinController, onSubmit: _pair),
         ],
-        const SizedBox(height: 22),
-        const _SectionLabel('Connect by address'),
-        const SizedBox(height: 10),
-        _InputWithAction(
-          input: TextField(
-            controller: _addressController,
-            onSubmitted: (_) => _connectManual(),
-            style: const TextStyle(fontSize: 14),
-            decoration: _inputDecoration(
-              hint: '192.168.1.25 or 192.168.1.25:47800',
-              icon: Icons.lan_outlined,
-            ),
-          ),
-          action: _PrimaryButton(
-            icon: Icons.arrow_forward_rounded,
-            label: 'Connect',
-            onPressed: connecting ? null : _connectManual,
-          ),
-        ),
         if (connecting) ...[
           const SizedBox(height: 18),
-          const _WorkingRow(label: 'Opening a secure connection…'),
+          const _WorkingRow(label: 'Connecting over Wi-Fi…'),
         ],
         if (service.error != null) ...[
           const SizedBox(height: 16),
@@ -354,26 +333,6 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
     if (ok && mounted) {
       _pinController.clear();
     }
-  }
-
-  void _connectManual() {
-    final raw = _addressController.text.trim();
-    if (raw.isEmpty) return;
-
-    var value = raw;
-    if (value.contains('://')) value = value.split('://').last;
-    value = value.split('/').first;
-
-    var host = value;
-    var port = PcService.defaultPort;
-    final colon = value.lastIndexOf(':');
-    if (colon > 0) {
-      host = value.substring(0, colon);
-      port = int.tryParse(value.substring(colon + 1)) ?? port;
-    }
-
-    if (host.isEmpty) return;
-    widget.service.connect(PcDevice(name: host, host: host, port: port));
   }
 }
 
@@ -514,7 +473,7 @@ class _DeviceTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      device.address,
+                      'Pair over Wi-Fi',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
