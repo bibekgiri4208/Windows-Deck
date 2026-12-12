@@ -2,30 +2,6 @@ using System.Drawing.Drawing2D;
 
 namespace WinDeck.Agent;
 
-internal sealed class DeckPageViewport : Panel
-{
-    public DeckPageViewport()
-    {
-        AutoScroll = true;
-        Dock = DockStyle.Fill;
-        Margin = Padding.Empty;
-        DoubleBuffered = true;
-        ResizeRedraw = true;
-    }
-
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var parameters = base.CreateParams;
-            // Buffer the whole page, including native child windows (TextBox,
-            // ListBox and labels). Form.DoubleBuffered doesn't cover children.
-            parameters.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
-            return parameters;
-        }
-    }
-}
-
 internal sealed class DeckActionButton : Button
 {
     private readonly DeckButtonInput _input;
@@ -51,6 +27,15 @@ internal sealed class DeckChoiceButton : RadioButton
     private readonly DeckButtonInput _input;
     [System.ComponentModel.DefaultValue(DeckGlyph.None)]
     public DeckGlyph Glyph { get; set; }
+    [System.ComponentModel.DefaultValue(false)]
+    public bool LibraryTab { get; set; }
+
+    internal Rectangle LibraryIconBounds => new(
+        (Width - LogicalToDeviceUnits(20)) / 2, LogicalToDeviceUnits(8),
+        LogicalToDeviceUnits(20), LogicalToDeviceUnits(20));
+    internal Rectangle LibraryTextBounds => Rectangle.FromLTRB(
+        LogicalToDeviceUnits(6), LogicalToDeviceUnits(32),
+        Width - LogicalToDeviceUnits(6), Height - LogicalToDeviceUnits(6));
 
     public DeckChoiceButton()
     {
@@ -61,7 +46,11 @@ internal sealed class DeckChoiceButton : RadioButton
     }
 
     protected override void OnPaintBackground(PaintEventArgs e) { }
-    protected override void OnPaint(PaintEventArgs e) => DeckPaint.Button(e.Graphics, this, _input, ShowFocusCues);
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (LibraryTab) DeckPaint.LibraryTab(e.Graphics, this, _input, ShowFocusCues);
+        else DeckPaint.Button(e.Graphics, this, _input, ShowFocusCues);
+    }
 }
 
 internal sealed class DeckButtonInput
@@ -69,23 +58,37 @@ internal sealed class DeckButtonInput
     public bool Hovered { get; private set; }
     public bool Pressed { get; private set; }
     public bool FocusedByMouse { get; private set; }
+    internal DeckAnimation Hover { get; }
+    internal DeckAnimation Press { get; }
+    internal DeckAnimation Selection { get; }
 
     public DeckButtonInput(ButtonBase button)
     {
+        Hover = new DeckAnimation(button, _ => button.Invalidate());
+        Press = new DeckAnimation(button, _ => button.Invalidate());
+        Selection = new DeckAnimation(button, _ => button.Invalidate());
+        if (button is RadioButton radio)
+        {
+            Selection.To(radio.Checked ? 1 : 0, animate: false);
+            radio.CheckedChanged += (_, _) => Selection.To(radio.Checked ? 1 : 0);
+        }
         button.MouseEnter += (_, _) =>
         {
             Hovered = true;
+            Hover.To(button.Enabled ? 1 : 0, 120);
             button.Invalidate();
         };
         button.MouseLeave += (_, _) =>
         {
             Hovered = false;
+            Hover.To(0, 180);
             button.Invalidate();
         };
         button.MouseDown += (_, e) =>
         {
             if (e.Button != MouseButtons.Left) return;
             Pressed = true;
+            Press.To(1, 65);
             FocusedByMouse = true;
             button.Invalidate();
         };
@@ -95,11 +98,29 @@ internal sealed class DeckButtonInput
         button.ChangeUICues += (_, _) => button.Invalidate();
         button.LostFocus += (_, _) => ResetFocus();
         button.KeyDown += (_, _) => ResetFocus();
+        button.EnabledChanged += (_, _) =>
+        {
+            if (!button.Enabled) ResetInteraction();
+        };
+        button.VisibleChanged += (_, _) =>
+        {
+            if (!button.Visible) ResetInteraction();
+            if (button is RadioButton choice)
+                Selection.To(choice.Checked ? 1 : 0, animate: false);
+        };
 
         void ClearPress()
         {
             Pressed = false;
+            Press.To(0, 120);
             button.Invalidate();
+        }
+
+        void ResetInteraction()
+        {
+            Hovered = Pressed = FocusedByMouse = false;
+            Hover.To(0, animate: false);
+            Press.To(0, animate: false);
         }
 
         void ResetFocus()
@@ -133,6 +154,57 @@ internal sealed class DeckSurface : Panel
 
 internal static class DeckPaint
 {
+    internal static Color Mix(Color from, Color to, double progress)
+    {
+        var t = Math.Clamp(progress, 0, 1);
+        return Color.FromArgb(
+            (int)Math.Round(from.A + (to.A - from.A) * t),
+            (int)Math.Round(from.R + (to.R - from.R) * t),
+            (int)Math.Round(from.G + (to.G - from.G) * t),
+            (int)Math.Round(from.B + (to.B - from.B) * t));
+    }
+
+    public static void LibraryTab(Graphics graphics, DeckChoiceButton button, DeckButtonInput input, bool showFocusCues)
+    {
+        if (button.Width < 2 || button.Height < 2) return;
+        graphics.Clear(AgentTheme.Background);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        var selection = input.Selection.Value;
+        var hover = button.Enabled ? input.Hover.Value : 0;
+        var press = button.Enabled ? input.Press.Value : 0;
+        var active = Math.Max(selection, hover);
+        var bounds = button.ClientRectangle;
+        var radius = button.LogicalToDeviceUnits(10);
+        if (active > 0.001)
+        {
+            var color = Mix(AgentTheme.SurfaceHover, AgentTheme.AccentSurface, selection);
+            color = Mix(AgentTheme.Background, color, active);
+            color = Mix(color, AgentTheme.AccentPressed, press);
+            using var fill = new LinearGradientBrush(bounds, ControlPaint.Light(color, 0.06f), color, 90f);
+            PaintShape(graphics, bounds, fill, radius,
+                Mix(AgentTheme.Background, Mix(AgentTheme.Divider, AgentTheme.AccentHover, selection), active));
+        }
+        var tint = !button.Enabled ? AgentTheme.TextMuted
+            : Mix(Mix(AgentTheme.TextSecondary, AgentTheme.TextPrimary, hover), AgentTheme.AccentSoft, selection);
+        DeckGlyphPainter.Draw(graphics, button.Glyph, button.LibraryIconBounds, tint);
+        TextRenderer.DrawText(graphics, button.Text, button.Font, button.LibraryTextBounds,
+            !button.Enabled ? AgentTheme.TextMuted : Mix(tint, AgentTheme.TextPrimary, selection),
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.WordBreak | TextFormatFlags.NoPadding |
+            TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
+        if (selection > 0.001)
+        {
+            // A persistent marker distinguishes selection without relying on
+            // a large solid-blue fill or color alone.
+            var markerWidth = button.LogicalToDeviceUnits(22);
+            Fill(graphics, new Rectangle((button.Width - markerWidth) / 2,
+                button.Height - button.LogicalToDeviceUnits(4), markerWidth,
+                button.LogicalToDeviceUnits(2)), Color.FromArgb((int)(255 * selection), tint), button.LogicalToDeviceUnits(1));
+        }
+        if (button.Enabled && button.Focused && showFocusCues && !input.FocusedByMouse)
+            FocusRing(graphics, button, radius);
+    }
+
     public static void Fill(Graphics graphics, Rectangle bounds, Color color, int radius)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0) return;
@@ -155,6 +227,22 @@ internal static class DeckPaint
         return path;
     }
 
+    private static void FocusRing(Graphics graphics, ButtonBase button, int radius)
+    {
+        // A dotted one-pixel GDI+ stroke looks like jagged hover pixels. Keep a
+        // continuous, DPI-scaled keyboard cue without repainting the fill.
+        var stroke = 1.5f * button.DeviceDpi / 96f;
+        var inset = button.LogicalToDeviceUnits(3) + stroke / 2;
+        var bounds = RectangleF.Inflate(button.ClientRectangle, -inset, -inset);
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        var state = graphics.Save();
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using var pen = new Pen(AgentTheme.AccentSoft, stroke) { LineJoin = LineJoin.Round };
+        using var path = Rounded(bounds, Math.Max(1, radius - inset));
+        graphics.DrawPath(pen, path);
+        graphics.Restore(state);
+    }
+
     public static void PaintShape(Graphics graphics, Rectangle bounds, Brush fill, int radius, Color border)
     {
         if (bounds.Width < 2 || bounds.Height < 2) return;
@@ -173,40 +261,37 @@ internal static class DeckPaint
         var selected = button is RadioButton { Checked: true };
         var navigation = button is DeckChoiceButton && button.TextAlign == ContentAlignment.MiddleLeft;
         var primary = button.BackColor == AgentTheme.Accent || selected && !navigation;
-        var color = selected ? button.FlatAppearance.CheckedBackColor : button.BackColor;
-        if (primary) color = AgentTheme.Accent;
-        if (button.Enabled && input.Hovered)
-        {
-            color = input.Pressed
-                ? button.FlatAppearance.MouseDownBackColor
-                : selected ? color : button.FlatAppearance.MouseOverBackColor;
-        }
+        var selection = input.Selection.Value;
+        var color = Mix(button.BackColor,
+            navigation ? button.FlatAppearance.CheckedBackColor : AgentTheme.Accent, selection);
+        var hoverColor = Mix(button.FlatAppearance.MouseOverBackColor, color, selection);
+        color = Mix(color, hoverColor, button.Enabled ? input.Hover.Value : 0);
+        color = Mix(color, button.FlatAppearance.MouseDownBackColor, button.Enabled ? input.Press.Value : 0);
 
         var bounds = button.ClientRectangle;
         var radius = button.LogicalToDeviceUnits(9);
         var top = primary ? AgentTheme.AccentHover : ControlPaint.Light(color, 0.06f);
         using var fill = new LinearGradientBrush(bounds, top, color, 90f);
-        if (navigation && !selected && !input.Hovered)
+        if (navigation && selection < 0.001 && input.Hover.Value < 0.001)
             Fill(graphics, bounds, fill, radius);
         else
             PaintShape(graphics, bounds, fill, radius,
-                primary ? AgentTheme.AccentHover : navigation ? AgentTheme.AccentSurface : AgentTheme.Divider);
+                primary ? AgentTheme.AccentHover : navigation
+                    ? Mix(AgentTheme.Background, AgentTheme.AccentSurface, Math.Max(selection, input.Hover.Value))
+                    : AgentTheme.Divider);
         if (!button.Enabled)
         {
             using var muted = new SolidBrush(Color.FromArgb(65, AgentTheme.Background));
             Fill(graphics, bounds, muted, radius);
         }
-        if (selected && navigation)
+        if (selection > 0.001 && navigation)
         {
             Fill(graphics, new Rectangle(button.LogicalToDeviceUnits(3), button.LogicalToDeviceUnits(12),
                 button.LogicalToDeviceUnits(3), bounds.Height - button.LogicalToDeviceUnits(24)),
-                AgentTheme.AccentSoft, button.LogicalToDeviceUnits(2));
+                Color.FromArgb((int)(255 * selection), AgentTheme.AccentSoft), button.LogicalToDeviceUnits(2));
         }
         if (button.Enabled && button.Focused && showFocusCues && !input.FocusedByMouse)
-        {
-            var inset = button.LogicalToDeviceUnits(2);
-            PaintShape(graphics, Rectangle.Inflate(bounds, -inset, -inset), fill, radius - inset, AgentTheme.AccentSoft);
-        }
+            FocusRing(graphics, button, radius);
         var textBounds = Rectangle.FromLTRB(
             bounds.Left + button.Padding.Left + 3,
             bounds.Top,
@@ -332,6 +417,7 @@ internal sealed class ShortcutIconPainter
 internal sealed class ShortcutLibraryList : ListBox
 {
     private readonly ShortcutIconPainter _icons;
+    private bool _selectingByMouse;
 
     public ShortcutLibraryList()
     {
@@ -348,12 +434,47 @@ internal sealed class ShortcutLibraryList : ListBox
     {
         base.OnHandleCreated(e);
         ItemHeight = LogicalToDeviceUnits(29);
+        FitContent();
     }
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
         base.OnDpiChangedAfterParent(e);
         ItemHeight = LogicalToDeviceUnits(29);
+        FitContent();
+    }
+
+    internal void FitContent()
+    {
+        // Keep the native accessible/keyboard/drag behavior, but let a buffered
+        // viewport move the list by pixels instead of ListBox's whole-row jumps.
+        Height = Math.Max(1, Items.Count * ItemHeight);
+    }
+
+    protected override void OnSelectedIndexChanged(EventArgs e)
+    {
+        base.OnSelectedIndexChanged(e);
+        if (!_selectingByMouse && SelectedIndex >= 0 && Parent is DeckPageViewport viewport)
+            viewport.Reveal(SelectedIndex * ItemHeight, (SelectedIndex + 1) * ItemHeight);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (Parent is DeckPageViewport viewport && viewport.Wheel(e.Delta, (ModifierKeys & Keys.Shift) != 0))
+        {
+            if (e is HandledMouseEventArgs handled) handled.Handled = true;
+            return;
+        }
+        base.OnMouseWheel(e);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        // Freeze the visible row under the pointer before selection/dragging.
+        if (Parent is DeckPageViewport viewport) viewport.StopScrolling();
+        _selectingByMouse = true;
+        try { base.OnMouseDown(e); }
+        finally { _selectingByMouse = false; }
     }
 
     protected override void OnDrawItem(DrawItemEventArgs e)
@@ -401,6 +522,7 @@ internal sealed class GridPreview : Control
     private int _dropSlot = -1;
     private IReadOnlyList<DeckShortcut> _shortcuts = [];
     private readonly ShortcutIconPainter _icons;
+    private readonly Dictionary<int, DeckAnimation> _highlights = [];
 
     public event Action<int>? SlotSelected;
     public event Action<int>? SlotActivated;
@@ -421,6 +543,11 @@ internal sealed class GridPreview : Control
 
     public void UpdateLayout(int rows, int columns, IReadOnlyList<DeckShortcut> shortcuts, int page, int selection)
     {
+        if (_rows != rows || _columns != columns || _page != page)
+        {
+            foreach (var animation in _highlights.Values) animation.Dispose();
+            _highlights.Clear();
+        }
         _rows = rows;
         _columns = columns;
         _shortcuts = shortcuts;
@@ -430,7 +557,32 @@ internal sealed class GridPreview : Control
         _dropSlot = -1;
         var selectedName = DeckSlots.At(shortcuts, selection)?.Name ?? "Empty slot";
         AccessibleName = $"Phone preview: {rows} rows and {columns} columns. {selectedName}. Drag tiles to move them, or use arrow keys to select a tile.";
+        UpdateHighlights();
         Invalidate();
+    }
+
+    private void UpdateHighlights()
+    {
+        for (var slot = 0; slot < _rows * _columns; slot++)
+        {
+            var index = _page * _rows * _columns + slot;
+            var target = index == _selection || index == _dropSlot ? 1d : index == _hoverSlot ? 0.4 : 0;
+            if (!_highlights.TryGetValue(index, out var animation))
+            {
+                if (target == 0) continue;
+                _highlights[index] = animation = new DeckAnimation(this, _ => Invalidate());
+            }
+            animation.To(target, 140);
+        }
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (Visible) return;
+        _hoverSlot = _dropSlot = -1;
+        foreach (var (slot, animation) in _highlights)
+            animation.To(slot == _selection ? 1 : 0, animate: false);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -466,20 +618,20 @@ internal sealed class GridPreview : Control
             var bounds = SlotBounds(phone, slot);
             if (bounds.Width <= 0 || bounds.Height <= 0) continue;
             var shortcut = DeckSlots.At(_shortcuts, index);
-            var selected = index == _selection || index == _dropSlot;
+            var highlight = _highlights.GetValueOrDefault(index)?.Value ?? 0;
             var radius = Scale(phone, 12);
-            var border = selected ? SelectedBorder : index == _hoverSlot ? AgentTheme.SurfaceHover : TileBorder;
+            var border = DeckPaint.Mix(TileBorder, SelectedBorder, highlight);
             var face = Rectangle.Inflate(bounds, -1, -1);
             if (shortcut is null)
             {
-                using var empty = new SolidBrush(selected ? AgentTheme.AccentSurface : Color.FromArgb(16, 18, 21));
+                using var empty = new SolidBrush(DeckPaint.Mix(Color.FromArgb(16, 18, 21), AgentTheme.AccentSurface, highlight));
                 DeckPaint.PaintShape(graphics, bounds, empty, radius, border);
-                DrawText(graphics, "+", iconFont, face, selected ? AgentTheme.AccentSoft : Color.FromArgb(95, 105, 119));
+                DrawText(graphics, "+", iconFont, face, DeckPaint.Mix(Color.FromArgb(95, 105, 119), AgentTheme.AccentSoft, highlight));
                 continue;
             }
 
-            using var fill = new LinearGradientBrush(bounds, selected ? Color.FromArgb(24, 41, 68) : TileTop,
-                selected ? Color.FromArgb(16, 22, 30) : TileBottom, 75f);
+            using var fill = new LinearGradientBrush(bounds, DeckPaint.Mix(TileTop, Color.FromArgb(24, 41, 68), highlight),
+                DeckPaint.Mix(TileBottom, Color.FromArgb(16, 22, 30), highlight), 75f);
             DeckPaint.PaintShape(graphics, bounds, fill, radius, border);
             var inset = Math.Max(1, face.Height / 20);
             var gap = Math.Max(1, face.Height / 40);
@@ -498,7 +650,7 @@ internal sealed class GridPreview : Control
                 _icons.Draw(graphics, shortcut, icon, iconFont);
             }
             DrawText(graphics, shortcut.Name, labelFont, label, AgentTheme.TextPrimary);
-            using var dot = new SolidBrush(selected ? SelectedBorder : Color.FromArgb(116, 120, 129));
+            using var dot = new SolidBrush(DeckPaint.Mix(Color.FromArgb(116, 120, 129), SelectedBorder, highlight));
             graphics.FillEllipse(dot, face.Left + (face.Width - dotSize) / 2, dotTop, dotSize, dotSize);
             if (index == _dragSource)
                 DeckPaint.Fill(graphics, bounds, Color.FromArgb(130, PhoneBackground), radius);
@@ -673,6 +825,7 @@ internal sealed class GridPreview : Control
         var slot = FindSlot(e.Location);
         if (_hoverSlot == slot) return;
         _hoverSlot = slot;
+        UpdateHighlights();
         Cursor = slot >= 0 ? Cursors.Hand : Cursors.Default;
         Invalidate();
     }
@@ -734,6 +887,7 @@ internal sealed class GridPreview : Control
     {
         base.OnMouseLeave(e);
         _hoverSlot = -1;
+        UpdateHighlights();
         Invalidate();
     }
 
@@ -789,6 +943,7 @@ internal sealed class GridPreview : Control
         if (e.Effect == DragDropEffects.None) slot = -1;
         if (_dropSlot == slot) return;
         _dropSlot = slot;
+        UpdateHighlights();
         Invalidate();
     }
 
@@ -796,6 +951,7 @@ internal sealed class GridPreview : Control
     {
         base.OnDragLeave(e);
         _dropSlot = -1;
+        UpdateHighlights();
         Invalidate();
     }
 
@@ -804,6 +960,7 @@ internal sealed class GridPreview : Control
         var index = FindSlot(PointToClient(new Point(e.X, e.Y)));
         e.Effect = DropEffect(e.Data, index, e.AllowedEffect);
         _dropSlot = -1;
+        UpdateHighlights();
         Invalidate();
         if (e.Effect == DragDropEffects.Move && ReadTileDrag(e.Data) is { } drag)
             ShortcutMoved?.Invoke(drag.Id, index);

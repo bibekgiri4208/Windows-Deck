@@ -18,6 +18,11 @@ internal sealed partial class AgentForm
     private readonly RadioButton _webSource = Choice("Web links");
     private readonly RadioButton _toolsSource = Choice("Windows tools");
     private readonly ShortcutLibraryList _available = new();
+    private readonly DeckPageViewport _libraryViewport = new()
+    {
+        Name = "ShortcutLibraryViewport", Dock = DockStyle.None,
+        BackColor = AgentTheme.SurfaceRaised,
+    };
     private readonly TextBox _search = new()
     {
         AccessibleName = "Search shortcuts",
@@ -154,28 +159,34 @@ internal sealed partial class AgentForm
         var library = new DeckSurface { Dock = DockStyle.Fill, Size = new Size(width, 510), Margin = new Padding(0, 0, 10, 0) };
         var sourceFrame = new DeckSurface
         {
-            Bounds = new Rectangle(18, 48, width - 36, 36),
+            Name = "ShortcutLibraryTabs",
+            SurfaceColor = AgentTheme.Background,
+            Bounds = new Rectangle(18, 48, width - 36, 76),
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
         };
         var source = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             Padding = new Padding(1), Margin = Padding.Empty,
+            BackColor = Color.Transparent,
             ColumnCount = 3,
             RowCount = 1,
         };
-        source.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-        source.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-        source.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
+        for (var i = 0; i < 3; i++) source.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 1));
         source.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _startSource.Name = "PcAppsSource";
         _webSource.Name = "WebLinksSource";
         _toolsSource.Name = "WindowsToolsSource";
-        foreach (var tab in new[] { _startSource, _webSource, _toolsSource })
+        var tabs = new[] { _startSource, _webSource, _toolsSource };
+        for (var index = 0; index < tabs.Length; index++)
         {
+            var tab = (DeckChoiceButton)tabs[index];
+            tab.LibraryTab = true;
             tab.Dock = DockStyle.Fill;
-            tab.Margin = Padding.Empty;
+            tab.Margin = new Padding(3);
             tab.Font = AgentTheme.SmallStrong;
+            tab.TabIndex = index;
+            tab.AccessibleName = tab.Text;
             _tooltips.SetToolTip(tab, tab.Text);
             tab.CheckedChanged += (_, _) =>
             {
@@ -192,23 +203,15 @@ internal sealed partial class AgentForm
         source.Controls.Add(_webSource, 1, 0);
         source.Controls.Add(_toolsSource, 2, 0);
         sourceFrame.Controls.Add(source);
-        source.SizeChanged += (_, _) => SizeSourceIcons();
-        SizeSourceIcons();
-        void SizeSourceIcons()
-        {
-            // Keep all three labels readable in the narrow, scrollable layout.
-            var showIcons = source.Width >= LogicalToDeviceUnits(350);
-            SetGlyph(_startSource, showIcons ? DeckGlyph.Pc : DeckGlyph.None);
-            SetGlyph(_webSource, showIcons ? DeckGlyph.Link : DeckGlyph.None);
-            SetGlyph(_toolsSource, showIcons ? DeckGlyph.Grid : DeckGlyph.None);
-            foreach (var tab in new[] { _startSource, _webSource, _toolsSource }) tab.Invalidate();
-        }
+        SetGlyph(_startSource, DeckGlyph.Pc);
+        SetGlyph(_webSource, DeckGlyph.Link);
+        SetGlyph(_toolsSource, DeckGlyph.Tools);
         _startSource.Checked = true;
 
         var searchFrame = new DeckSurface
         {
             SurfaceColor = AgentTheme.Input,
-            Bounds = new Rectangle(18, 96, width - 36, 36),
+            Bounds = new Rectangle(18, 136, width - 36, 36),
             Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
         };
         _search.Name = "ShortcutSearch";
@@ -239,9 +242,14 @@ internal sealed partial class AgentForm
         searchFrame.Controls.AddRange([searchLabel, _search, _searchHint, _clearSearch]);
         _searchHint.BringToFront();
         _available.Name = "ShortcutLibrary";
-        _libraryCount.Bounds = new Rectangle(18, 142, width - 36, 22);
-        _available.Bounds = new Rectangle(18, 170, width - 36, 284);
-        _available.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        _libraryCount.Bounds = new Rectangle(18, 182, width - 36, 22);
+        _libraryViewport.Bounds = new Rectangle(18, 210, width - 36, 244);
+        _libraryViewport.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        _available.Dock = DockStyle.Top;
+        _available.Height = 1;
+        _libraryViewport.Controls.Add(_available);
+        _libraryEmpty.Bounds = new Rectangle(18, 210, width - 36, 120);
+        _libraryEmpty.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _available.SelectedIndexChanged += (_, _) => UpdateEditorButtons();
         _available.DoubleClick += (_, _) => AddSelectedShortcut(DeckSlots.FirstEmpty(_draft));
         _available.KeyDown += (_, e) =>
@@ -278,7 +286,7 @@ internal sealed partial class AgentForm
         [
             Glyph(DeckGlyph.Layers, new Rectangle(18, 16, 22, 22)),
             Caption("Shortcut library", new Rectangle(52, 13, width - 70, 28), AgentTheme.Title, AgentTheme.TextPrimary),
-            sourceFrame, searchFrame, _libraryCount, _available, _libraryEmpty, _add, _refreshApps, _addChromeLink,
+            sourceFrame, searchFrame, _libraryCount, _libraryViewport, _libraryEmpty, _add, _refreshApps, _addChromeLink,
         ]);
         _libraryEmpty.BringToFront();
         return library;
@@ -534,6 +542,7 @@ internal sealed partial class AgentForm
             item.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
         _libraryCount.Text = available.Length == 1 ? "1 shortcut available" : $"{available.Length} shortcuts available";
         _libraryEmpty.Visible = available.Length == 0;
+        _libraryViewport.Visible = available.Length > 0;
         _libraryEmpty.Text = _startSource.Checked && !_refreshApps.Enabled
             ? "Finding your PC apps…\nThis may take a moment."
             : query.Length > 0 ? "No matching shortcuts.\nTry another search."
@@ -545,7 +554,8 @@ internal sealed partial class AgentForm
         var oldItems = _available.Items.Cast<DeckShortcut>().ToArray();
         if (oldItems.SequenceEqual(available)) return;
 
-        var oldTop = _available.TopIndex;
+        var oldScroll = -_libraryViewport.AutoScrollPosition.Y;
+        var oldTop = oldScroll / Math.Max(1, _available.ItemHeight);
         var oldSelection = _available.SelectedIndex;
         var top = preservePosition && oldItems.Length > 0
             ? FindLibraryPosition(oldItems, available, oldTop)
@@ -559,8 +569,11 @@ internal sealed partial class AgentForm
             _available.Items.Clear();
             _available.Items.AddRange(available.Cast<object>().ToArray());
             _available.SelectedIndex = selection;
-            // Setting selection can scroll the native ListBox; restore the viewport last.
-            if (available.Length > 0) _available.TopIndex = top;
+            _available.FitContent();
+            // Retain the pixel offset within the first visible row as well as
+            // its identity. Native list selection remains fully accessible.
+            _libraryViewport.JumpTo(new Point(0, Math.Max(0, top) * _available.ItemHeight +
+                (preservePosition ? oldScroll % Math.Max(1, _available.ItemHeight) : 0)));
         }
         finally
         {

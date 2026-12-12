@@ -5,7 +5,7 @@ namespace WinDeck.Agent;
 internal enum DeckGlyph
 {
     None, Grid, Layers, Phone, Pc, Link, Plus, Pencil, Trash, Search,
-    Refresh, Folder, Check, Down, Left, Right, Gamepad, Connection, Close, Minimize, Maximize, Restore,
+    Refresh, Folder, Check, Down, Left, Right, Gamepad, Connection, Close, Minimize, Maximize, Restore, Tools,
 }
 
 internal static class DeckGlyphPainter
@@ -44,6 +44,11 @@ internal static class DeckGlyphPainter
                 graphics.DrawArc(pen, 2, 10, 13, 10, 35, 285);
                 graphics.DrawArc(pen, 9, 3, 13, 10, 215, 285);
                 Line(8, 16, 16, 8);
+                break;
+            case DeckGlyph.Tools:
+                Line(5, 3, 5, 7); Line(5, 13, 5, 21); Rect(2, 7, 6, 6);
+                Line(12, 3, 12, 13); Line(12, 19, 12, 21); Rect(9, 13, 6, 6);
+                Line(19, 3, 19, 5); Line(19, 11, 19, 21); Rect(16, 5, 6, 6);
                 break;
             case DeckGlyph.Plus:
                 Line(12, 4, 12, 20); Line(4, 12, 20, 12);

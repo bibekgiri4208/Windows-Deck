@@ -88,7 +88,7 @@ internal sealed partial class AgentForm
 internal sealed class DeckCaptionButton : Button
 {
     internal DeckGlyph Glyph;
-    private bool _hovered;
+    private readonly DeckButtonInput _input;
     public DeckCaptionButton(DeckGlyph glyph)
     {
         Glyph = glyph;
@@ -97,13 +97,13 @@ internal sealed class DeckCaptionButton : Button
         FlatStyle = FlatStyle.Flat;
         FlatAppearance.BorderSize = 0;
         Cursor = Cursors.Hand;
+        _input = new DeckButtonInput(this);
     }
 
-    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hovered = true; Invalidate(); }
-    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hovered = false; Invalidate(); }
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.Clear(_hovered ? Glyph == DeckGlyph.Close ? Color.FromArgb(190, 45, 58) : AgentTheme.SurfaceHover : AgentTheme.Surface);
+        var hover = Glyph == DeckGlyph.Close ? Color.FromArgb(190, 45, 58) : AgentTheme.SurfaceHover;
+        e.Graphics.Clear(DeckPaint.Mix(AgentTheme.Surface, hover, _input.Hover.Value));
         var side = LogicalToDeviceUnits(16);
         DeckGlyphPainter.Draw(e.Graphics, Glyph,
             new Rectangle((Width - side) / 2, (Height - side) / 2, side, side), AgentTheme.TextPrimary);

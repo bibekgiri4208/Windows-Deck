@@ -28,6 +28,7 @@ internal sealed partial class AgentForm : Form
         Name = "ConnectionViewport", Size = new Size(PageWidth, WindowHeight), Visible = false,
     };
     private DeckPageViewport? _activeViewport;
+    private readonly DeckPageTransition _pageTransition = new();
     private readonly Panel _connectionPage = new() { Size = new Size(PageWidth, PageHeight), Dock = DockStyle.Top };
     private readonly Panel _editorPage = new() { Size = new Size(PageWidth, WindowHeight), Dock = DockStyle.Top };
     private readonly RadioButton _connectionNav = Choice("Connection");
@@ -77,7 +78,7 @@ internal sealed partial class AgentForm : Form
         // one scroll host can briefly stack (or leave it empty) during a switch.
         _editorViewport.Controls.Add(_editorPage);
         _connectionViewport.Controls.Add(_connectionPage);
-        _workspace.Controls.AddRange([_editorViewport, _connectionViewport]);
+        _workspace.Controls.AddRange([_editorViewport, _connectionViewport, _pageTransition]);
         _editorViewport.ClientSizeChanged += (_, _) =>
             _editorPage.Height = Math.Max(LogicalToDeviceUnits(WindowHeight), _editorViewport.ClientSize.Height);
         var sidebar = BuildSidebar(openConfigFolder);
@@ -300,6 +301,8 @@ internal sealed partial class AgentForm : Form
     {
         var viewport = page == _editorPage ? _editorViewport : _connectionViewport;
         if (_activeViewport == viewport) return;
+        _pageTransition.Cancel();
+        var previous = _activeViewport is { } active ? DeckPageTransition.Snapshot(active) : null;
 
         // Commit visibility as one layout update. Each viewport also retains
         // its own scroll position, so navigation cannot move the other page.
@@ -319,6 +322,7 @@ internal sealed partial class AgentForm : Form
             _connectionViewport.ResumeLayout(true);
             _workspace.ResumeLayout(true);
         }
+        if (previous is not null) _pageTransition.Begin(previous, viewport);
     }
 
     private static void CopyText(string text, Button button, string success)

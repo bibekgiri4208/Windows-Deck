@@ -2,7 +2,7 @@ using System.Drawing.Imaging;
 using System.Reflection;
 using WinDeck.Agent;
 
-internal static class Program
+internal static partial class Program
 {
     [STAThread]
     private static int Main(string[] args)
@@ -85,6 +85,9 @@ internal static class Program
             "Delete removes the selected tile and the remaining grid saves correctly");
         CheckDragAndDrop(form, config, configPath);
         CheckWindowsTools(form, config, configPath);
+        CheckLibraryTabs(form, output);
+        CheckButtonOutlines(form, output);
+        CheckMotion();
 
         // Exercise layouts in logical pixels at the current monitor's DPI.
         foreach (var clientSize in new[] { new Size(1440, 828), new Size(948, 540), new Size(1713, 918) })
@@ -93,6 +96,7 @@ internal static class Program
                 form.LogicalToDeviceUnits(clientSize.Height));
             Application.DoEvents();
             CheckLayout(form);
+            CheckLibraryTabs(form);
             CheckPageSwitching(form);
             Capture(form, Path.Combine(output, $"editor-{clientSize.Width}x{clientSize.Height}.png"));
             Find<RadioButton>(form, "ConnectionNavigation").Checked = true;
@@ -102,12 +106,107 @@ internal static class Program
         }
 
         form.Close();
+        Check(DeckMotion.ActiveCount == 0, "Closing the agent window leaves no animation timers running");
         Console.WriteLine($"All agent UI checks passed. Screenshots: {output}");
         return 0;
     }
 
     private static T Find<T>(Control root, string name) where T : Control
         => Descendants(root).OfType<T>().Single(item => item.Name == name);
+
+    private static void CheckButtonOutlines(Form form, string output)
+    {
+        var tab = Find<DeckChoiceButton>(form, "WindowsToolsSource");
+        var action = Descendants(form).OfType<DeckActionButton>().Single(button => button.Text == "New");
+        foreach (ButtonBase button in new ButtonBase[] { tab, action })
+        {
+            var input = new DeckButtonInput(button);
+            Check(button.Focus() && button.Focused, $"{button.Text} can receive keyboard focus");
+            using var focused = Render();
+            Check(ContinuousRing(focused), $"{button.Text} has a continuous, non-dotted keyboard focus outline");
+            focused.Save(Path.Combine(output, $"button-focus-{button.GetType().Name}.png"), ImageFormat.Png);
+
+            // Raise events only on the test form; never send desktop input.
+            typeof(Control).GetMethod("OnMouseEnter", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(button, [EventArgs.Empty]);
+            typeof(Control).GetMethod("OnMouseDown", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(button, [new MouseEventArgs(MouseButtons.Left, 1, 10, 10, 0)]);
+            typeof(Control).GetMethod("OnMouseUp", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(button, [new MouseEventArgs(MouseButtons.Left, 1, 10, 10, 0)]);
+            using var hovered = Render();
+            Check(input.Hovered && input.FocusedByMouse && !ContinuousRing(hovered),
+                $"{button.Text} mouse hover/click does not add a keyboard-focus outline " +
+                $"(hover={input.Hovered}, mouseFocus={input.FocusedByMouse}, ring={ContinuousRing(hovered)})");
+            hovered.Save(Path.Combine(output, $"button-hover-{button.GetType().Name}.png"), ImageFormat.Png);
+            typeof(Control).GetMethod("OnMouseLeave", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(button, [EventArgs.Empty]);
+
+            Bitmap Render()
+            {
+                var image = new Bitmap(button.Width, button.Height);
+                using var graphics = Graphics.FromImage(image);
+                if (button is DeckChoiceButton choice)
+                    DeckPaint.LibraryTab(graphics, choice, input, showFocusCues: true);
+                else
+                    DeckPaint.Button(graphics, button, input, showFocusCues: true);
+                return image;
+            }
+
+            bool ContinuousRing(Bitmap image)
+            {
+                for (var x = button.LogicalToDeviceUnits(16); x < image.Width - button.LogicalToDeviceUnits(16); x++)
+                {
+                    var ringPixel = false;
+                    for (var y = button.LogicalToDeviceUnits(2); y <= button.LogicalToDeviceUnits(7); y++)
+                    {
+                        var pixel = image.GetPixel(x, y);
+                        if (Math.Abs(pixel.R - AgentTheme.AccentSoft.R) < 65 &&
+                            Math.Abs(pixel.G - AgentTheme.AccentSoft.G) < 65 &&
+                            Math.Abs(pixel.B - AgentTheme.AccentSoft.B) < 65) ringPixel = true;
+                    }
+                    if (!ringPixel) return false;
+                }
+                return true;
+            }
+        }
+        Find<RadioButton>(form, "EditorNavigation").Focus();
+    }
+
+    private static void CheckLibraryTabs(Form form, string? output = null)
+    {
+        var tabs = new[] { "PcAppsSource", "WebLinksSource", "WindowsToolsSource" }
+            .Select(name => Find<DeckChoiceButton>(form, name)).ToArray();
+        var original = tabs.Single(tab => tab.Checked);
+        var rail = Find<Panel>(form, "ShortcutLibraryTabs");
+        Check(tabs.All(tab => tab.LibraryTab && tab.Glyph != DeckGlyph.None &&
+            tab.Height >= tab.LogicalToDeviceUnits(64) && tab.AccessibleName == tab.Text),
+            "Library tabs keep their icons, full accessible labels and comfortable hit areas");
+        Check(tabs.Max(tab => tab.Width) - tabs.Min(tab => tab.Width) <= 2,
+            $"All three library tabs have equal widths ({string.Join(", ", tabs.Select(tab => tab.Width))})");
+        foreach (var tab in tabs)
+        {
+            tab.PerformClick();
+            Application.DoEvents();
+            Check(tab.Checked && tabs.Count(item => item.Checked) == 1,
+                $"Clicking {tab.Text} selects only that library");
+            Check(tab.Focus() && tab.Focused && tab.TabStop,
+                $"{tab.Text} supports native radio-button keyboard focus");
+            var query = Find<TextBox>(form, "ShortcutSearch");
+            if (!query.Focused && query.Text.Length == 0)
+                Check(Find<Label>(form, "ShortcutSearchHint").Text.Contains(tab.Text, StringComparison.OrdinalIgnoreCase),
+                    $"{tab.Text} updates the search prompt");
+            if (output is not null)
+            {
+                using var image = new Bitmap(rail.Width, rail.Height);
+                rail.DrawToBitmap(image, new Rectangle(Point.Empty, rail.Size));
+                image.Save(Path.Combine(output, $"library-tabs-{tab.Name}.png"), ImageFormat.Png);
+            }
+        }
+        original.PerformClick();
+        // Don't leave focus inside a scrollable page for the independent
+        // page-position checks; WinForms intentionally reveals focused inputs.
+        Find<RadioButton>(form, "EditorNavigation").Focus();
+    }
 
     private static void CheckWindowsTools(Form form, AgentConfig config, string configPath)
     {
@@ -316,10 +415,14 @@ internal static class Program
         foreach (var tab in Descendants(root).OfType<DeckChoiceButton>().Where(item =>
             item.Visible && item.Name is "PcAppsSource" or "WebLinksSource" or "WindowsToolsSource"))
         {
-            var width = TextRenderer.MeasureText(tab.Text, tab.Font, Size.Empty,
-                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
-            var padding = tab.LogicalToDeviceUnits(tab.Glyph == DeckGlyph.None ? 16 : 43);
-            Require(width <= tab.Width - padding, $"Library tab '{tab.Text}' remains readable at {root.Size}");
+            var text = tab.LibraryTextBounds;
+            var measured = TextRenderer.MeasureText(tab.Text, tab.Font, text.Size,
+                TextFormatFlags.NoPadding | TextFormatFlags.WordBreak);
+            Require(measured.Width <= text.Width && measured.Height <= text.Height,
+                $"Library tab '{tab.Text}' remains fully readable at {root.Size}");
+            Require(tab.ClientRectangle.Contains(tab.LibraryIconBounds) &&
+                tab.ClientRectangle.Contains(text) && !text.IntersectsWith(tab.LibraryIconBounds),
+                $"Library tab '{tab.Text}' has separate contained icon and label areas");
         }
         Console.WriteLine($"PASS Layout containment and overlap checks at {root.Size}");
     }
@@ -334,7 +437,7 @@ internal static class Program
         var unstableLayouts = 0;
         LayoutEventHandler onLayout = (_, _) =>
         {
-            if (workspace.Controls.Cast<Control>().Count(item => item.Visible) != 1)
+            if (workspace.Controls.OfType<DeckPageViewport>().Count(item => item.Visible) != 1)
                 unstableLayouts++;
         };
         workspace.Layout += onLayout;
@@ -378,6 +481,7 @@ internal static class Program
 
     private static void Capture(Form form, string path)
     {
+        DeckMotion.CompletePending();
         using var image = new Bitmap(form.Width, form.Height);
         form.DrawToBitmap(image, new Rectangle(Point.Empty, form.Size));
         image.Save(path, ImageFormat.Png);

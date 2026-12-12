@@ -57,6 +57,12 @@ time it starts (or when you pick **Show pairing code…** from the tray menu).
 - Keyboard: **Ctrl+F** searches, **Enter** adds the selected library shortcut,
   arrow keys select preview tiles, **Delete** removes a selected tile, and
   **Ctrl+S** saves. **Esc** closes the window; the agent stays in the tray.
+- **Motion** uses eased pixel scrolling for pages and the shortcut library,
+  short hover/selection transitions, and lightweight page crossfades. Shift+wheel
+  scrolls horizontally. Windows' animation and high-contrast preferences are
+  respected. The shared animation timer stops when idle or the window is hidden;
+  large/expensive page snapshots skip the fade. These are UI-only effects; the
+  mobile connection and command handling do not wait for animations.
 
 Run the Windows UI smoke checks (isolated settings, no agent server) and capture
 screenshots at several window sizes:
