@@ -812,8 +812,6 @@ void main() {
     addTearDown(tester.view.resetViewInsets);
     await tester.pumpAndSettle();
 
-    expect(find.text('Find my PC'), findsOneWidget);
-
     expect(find.byType(TextField), findsOneWidget);
     expect(find.text('CONNECT BY ADDRESS'), findsNothing);
     await tester.enterText(pin, '123456');

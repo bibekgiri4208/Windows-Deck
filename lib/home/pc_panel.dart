@@ -5,16 +5,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../pc/pc_service.dart';
 
-const Color _panelBackground = Color(0xFF0D0F12);
-const Color _panelSurface = Color(0xFF16191E);
-const Color _panelBorder = Color(0xFF2A2E35);
-const Color _panelMuted = Color(0xFF9AA1AC);
-const Color _pcGreen = Color(0xFF43DD82);
-const Color _pcAmber = Color(0xFFFFB454);
-const Color _pcRed = Color(0xFFFF6B6B);
+const _background = Color(0xFF0E1720);
+const _surface = Color(0xFF17212B);
+const _border = Color(0xFF2E3E4E);
+const _muted = Color(0xFFA4B1C0);
+const _accent = Color(0xFF398BFF);
+const _green = Color(0xFF63EBB1);
+const _amber = Color(0xFFFFC16B);
+const _red = Color(0xFFFF929B);
 
-/// Full-screen overlay for discovering, pairing with and connecting to the
-/// WinDeck Agent running on the PC.
+/// Wi-Fi discovery and code pairing. Network addresses are never user inputs.
 class PcPanel extends StatefulWidget {
   const PcPanel({super.key, required this.service, required this.onClose});
 
@@ -29,728 +29,1321 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
   late final AnimationController _entry;
   late final Animation<double> _fade;
   late final Animation<double> _scale;
+  final _pin = TextEditingController();
+  final _pinFocus = FocusNode();
+  final _scroll = ScrollController();
+  // Keep the input and its editing state when the keyboard changes the layout.
+  final _pairingKey = GlobalKey();
+  final _inputKey = GlobalKey();
+  bool _hasSearched = false;
+  bool _searching = false;
+  bool _connecting = false;
+  bool _submitting = false;
+  bool _showHelp = false;
+  String? _localError;
+  String? _codeError;
 
-  final TextEditingController _pinController = TextEditingController();
+  bool get _busy =>
+      _connecting ||
+      _submitting ||
+      widget.service.state == PcConnectionState.connecting;
 
   @override
   void initState() {
     super.initState();
     _entry = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 260),
+      duration: const Duration(milliseconds: 240),
     )..forward();
     _fade = CurvedAnimation(parent: _entry, curve: Curves.easeOut);
-    _scale = Tween<double>(
-      begin: 0.95,
-      end: 1,
-    ).animate(CurvedAnimation(parent: _entry, curve: Curves.easeOutCubic));
-
+    _scale = Tween(begin: 0.97, end: 1.0).animate(_fade);
     widget.service.restoreSaved();
   }
 
   @override
   void dispose() {
-    _pinController.dispose();
     _entry.dispose();
+    _pin.dispose();
+    _pinFocus.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  Future<void> _search() async {
+    if (_searching || _busy || widget.service.isDiscovering) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _searching = true;
+      _hasSearched = true;
+      _localError = null;
+    });
+    widget.service.clearError();
+    try {
+      await widget.service.discover();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _localError = 'Could not search Wi-Fi. Please try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  Future<void> _connect(PcDevice device, {bool reconnect = false}) async {
+    if (_busy) return;
+    _pin.clear();
+    _pinFocus.unfocus();
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {
+      _connecting = true;
+      _localError = null;
+      _codeError = null;
+      _showHelp = false;
+    });
+    try {
+      if (reconnect) {
+        await widget.service.reconnectSaved();
+      } else {
+        await widget.service.connect(device);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _localError =
+              'Could not reach this PC. Check Wi-Fi and try again.',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _connecting = false);
+        if (widget.service.state == PcConnectionState.pairing) _focusCode();
+      }
+    }
+  }
+
+  void _focusCode() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.service.state != PcConnectionState.pairing) return;
+      // EditableText already reveals its caret as the IME animates. Repeated
+      // ensureVisible calls here or on metrics changes fight that scrolling.
+      _pinFocus.requestFocus();
+    });
+  }
+
+  Future<void> _pair() async {
+    if (_busy || widget.service.state != PcConnectionState.pairing) return;
+    if (!RegExp(r'^\d{6}$').hasMatch(_pin.text)) {
+      setState(() => _codeError = 'Enter the 6-digit code shown on your PC.');
+      _focusCode();
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _codeError = null;
+    });
+    widget.service.clearError();
+    try {
+      final paired = await widget.service.pair(_pin.text);
+      if (!mounted) return;
+      if (paired) {
+        _pinFocus.unfocus();
+        _pin.clear();
+      } else {
+        setState(() {
+          _codeError =
+              widget.service.error ??
+              'Could not pair. Check the code and try again.';
+        });
+        _pin.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _pin.text.length,
+        );
+        _focusCode();
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _codeError = 'Pairing did not finish. Please try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _changePc() async {
+    if (_busy) return;
+    _pinFocus.unfocus();
+    await widget.service.disconnect();
+    if (!mounted) return;
+    _pin.clear();
+    setState(() {
+      _codeError = null;
+      _localError = null;
+      _showHelp = false;
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  Future<void> _forget() async {
+    final forget = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: _surface,
+        title: const Text('Forget this PC?'),
+        content: const Text('You will need its pairing code to connect again.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Forget'),
+          ),
+        ],
+      ),
+    );
+    if (forget == true && mounted) await widget.service.forgetSaved();
   }
 
   @override
   Widget build(BuildContext context) {
-    // Read the inset here rather than in HomeScreen so the keyboard animation
-    // only rebuilds this panel, not the whole deck behind it (which made the
-    // keyboard feel laggy when a text field was focused).
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
     return AnimatedBuilder(
       animation: widget.service,
       builder: (context, _) {
-        return FadeTransition(
-          opacity: _fade,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: widget.onClose,
-                  child: const ColoredBox(color: Color(0xC2000000)),
-                ),
-              ),
-              Positioned.fill(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final available = math.max(
+        final service = widget.service;
+        final pairing =
+            service.state == PcConnectionState.pairing && !_connecting;
+        return Stack(
+          children: [
+            ModalBarrier(
+              color: const Color(0xD9000000),
+              dismissible: true,
+              onDismiss: widget.onClose,
+              semanticsLabel: 'Close PC connection',
+            ),
+            Positioned.fill(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final inset = constraints.maxHeight < 180 ? 0.0 : 12.0;
+                  final width = math.min(
+                    math.max(
                       0.0,
-                      constraints.maxHeight - keyboardInset,
-                    );
-                    final width = math.min(
-                      constraints.maxWidth *
-                          (constraints.maxWidth < 400 ? 0.96 : 0.94),
-                      1040.0,
-                    );
-                    final height = available < 160
-                        ? available
-                        : math.min(available - 28, 600.0);
-                    final compact = height < 320 || width < 380;
-
-                    return Padding(
-                      padding: EdgeInsets.only(bottom: keyboardInset),
-                      child: Center(
-                        child: ScaleTransition(
-                          scale: _scale,
-                          child: _frame(
-                            width,
-                            height,
-                            compact,
-                            keyboardInset > 0,
+                      constraints.maxWidth -
+                          (constraints.maxWidth < 400 ? 12 : 32),
+                    ),
+                    1040.0,
+                  );
+                  final baseHeight = math.min(
+                    math.max(0.0, constraints.maxHeight - inset * 2),
+                    640.0,
+                  );
+                  // Choose the form from the unobstructed viewport, before
+                  // focus opens the keyboard. The IME only clips the scroll
+                  // viewport; it must not reparent or resize the input.
+                  final codeFirst = pairing && baseHeight < 500;
+                  final top = (constraints.maxHeight - baseHeight) / 2;
+                  final height = math.min(
+                    baseHeight,
+                    math.max(0.0, constraints.maxHeight - top - keyboard),
+                  );
+                  final wide =
+                      !codeFirst &&
+                      width >= 760 &&
+                      baseHeight >= 330 &&
+                      MediaQuery.textScalerOf(context).scale(14) <= 20;
+                  final panel = Padding(
+                    padding: EdgeInsets.only(top: top),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: Semantics(
+                        scopesRoute: true,
+                        namesRoute: true,
+                        label: 'Connect to your PC',
+                        explicitChildNodes: true,
+                        child: FocusScope(
+                          autofocus: true,
+                          child: Container(
+                            key: const ValueKey('pc-connection-frame'),
+                            width: width,
+                            height: height,
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [Color(0xFF192634), _background],
+                              ),
+                              border: Border.all(color: _border),
+                              borderRadius: BorderRadius.circular(
+                                codeFirst ? 16 : 26,
+                              ),
+                              boxShadow: keyboard > 0
+                                  ? null
+                                  : const [
+                                      BoxShadow(
+                                        color: Color(0x66000000),
+                                        blurRadius: 36,
+                                        offset: Offset(0, 16),
+                                      ),
+                                    ],
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: MediaQuery.removeViewInsets(
+                              context: context,
+                              removeBottom: true,
+                              child: SingleChildScrollView(
+                                controller: _scroll,
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                child: Column(
+                                  children: [
+                                    _header(
+                                      width,
+                                      baseHeight < 430,
+                                      codeFirst: codeFirst,
+                                    ),
+                                    Padding(
+                                      padding: EdgeInsets.all(
+                                        codeFirst
+                                            ? 10
+                                            : width < 400 || baseHeight < 430
+                                            ? 14
+                                            : 20,
+                                      ),
+                                      child: wide
+                                          ? Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                SizedBox(
+                                                  width: 236,
+                                                  child: _SetupGuide(
+                                                    compact: baseHeight < 500,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 20),
+                                                Expanded(
+                                                  child: _content(
+                                                    pairing,
+                                                    codeFirst,
+                                                  ),
+                                                ),
+                                              ],
+                                            )
+                                          : _content(pairing, codeFirst),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  );
+                  if (reducedMotion) return panel;
+                  return FadeTransition(
+                    opacity: _fade,
+                    child: ScaleTransition(
+                      scale: _scale,
+                      alignment: Alignment.topCenter,
+                      child: panel,
+                    ),
+                  );
+                },
               ),
-            ],
-          ),
+            ),
+          ],
         );
       },
     );
   }
 
-  Widget _frame(double width, double height, bool compact, bool keyboardOpen) {
+  Widget _header(double width, bool compact, {bool codeFirst = false}) {
     return Container(
-      width: width,
-      height: height,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF171A1F), _panelBackground],
-        ),
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: _panelBorder),
-        // The 50px shadow is re-rasterised every frame while the panel is
-        // resizing for the keyboard, which made typing feel sluggish. Drop it
-        // while the keyboard is up; it is hidden behind the IME anyway.
-        boxShadow: keyboardOpen
-            ? null
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.55),
-                  blurRadius: 50,
-                  offset: const Offset(0, 24),
-                ),
-              ],
+      padding: EdgeInsets.fromLTRB(
+        20,
+        codeFirst
+            ? 4
+            : compact
+            ? 10
+            : 18,
+        10,
+        codeFirst
+            ? 4
+            : compact
+            ? 10
+            : 18,
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(26),
-        child: MediaQuery.removeViewInsets(
-          context: context,
-          removeBottom: true,
-          child: SingleChildScrollView(
-            child: Column(
-              children: [
-                _header(compact, width),
-                const Divider(height: 1, color: _panelBorder),
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    compact ? 16 : 24,
-                    compact ? 12 : 20,
-                    compact ? 16 : 24,
-                    compact ? 14 : 20,
-                  ),
-                  child: _setupBody(),
-                ),
-              ],
-            ),
-          ),
-        ),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: _border)),
       ),
-    );
-  }
-
-  Widget _header(bool compact, double width) {
-    final name = widget.service.device?.name;
-    final status = _statusLabel(widget.service.state);
-
-    return Padding(
-      padding: compact
-          ? const EdgeInsets.fromLTRB(16, 8, 8, 8)
-          : const EdgeInsets.fromLTRB(24, 18, 16, 16),
       child: Row(
         children: [
-          if (width >= 300) ...[
-            Container(
-              width: compact ? 36 : 44,
-              height: compact ? 36 : 44,
-              decoration: BoxDecoration(
-                color: _accent.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(compact ? 11 : 14),
-                border: Border.all(color: _accent.withValues(alpha: 0.32)),
-              ),
-              child: Icon(
-                Icons.computer_rounded,
-                color: _accent,
-                size: compact ? 18 : 22,
-              ),
-            ),
-            SizedBox(width: compact ? 10 : 14),
+          if (!codeFirst && width >= 360) ...[
+            const _IconBadge(icon: Icons.devices_rounded, size: 42),
+            const SizedBox(width: 12),
           ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
               children: [
-                if (!compact) ...[
-                  const Text(
-                    'PC CONNECTION',
-                    style: TextStyle(
-                      color: _panelMuted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 1.8,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                ],
                 Text(
-                  name == null ? 'Connect to your PC' : 'Connect to $name',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  codeFirst ? 'PAIRING CODE' : 'PC CONNECTION',
+                  style: const TextStyle(
+                    color: _muted,
+                    fontSize: 10,
+                    letterSpacing: 1.8,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  codeFirst
+                      ? 'Pair with ${widget.service.device?.name ?? 'your PC'}'
+                      : 'Connect to your PC',
+                  maxLines: codeFirst ? 1 : null,
+                  overflow: codeFirst ? TextOverflow.ellipsis : null,
                   style: TextStyle(
-                    color: const Color(0xFFF3F5F8),
-                    fontSize: compact ? 15 : 19,
+                    color: Colors.white,
+                    fontSize: compact ? 17 : 23,
                     fontWeight: FontWeight.w600,
-                    letterSpacing: -0.2,
                   ),
                 ),
               ],
             ),
           ),
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: width * 0.32),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: _StatusChip(label: status, state: widget.service.state),
+          if (!codeFirst && width >= 520) ...[
+            const _Pill(
+              label: 'Wi-Fi + pairing code',
+              icon: Icons.wifi_rounded,
             ),
-          ),
-          const SizedBox(width: 8),
+            const SizedBox(width: 8),
+          ],
           IconButton(
             tooltip: 'Close PC panel',
+            visualDensity: codeFirst ? VisualDensity.compact : null,
             onPressed: widget.onClose,
-            icon: const Icon(Icons.close_rounded, size: 20),
-            color: const Color(0xFFC4C9D2),
-            visualDensity: compact ? VisualDensity.compact : null,
+            icon: const Icon(Icons.close_rounded, color: _muted, size: 21),
           ),
         ],
       ),
     );
   }
 
-  Widget _setupBody() {
+  Widget _content(bool pairing, bool codeFirst) {
     final service = widget.service;
-    final discovering = service.state == PcConnectionState.discovering;
-    final connecting = service.state == PcConnectionState.connecting;
-    final pairing = service.state == PcConnectionState.pairing;
-    final saved = service.savedDevice;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Start the WinDeck Agent on your Windows PC, then keep both devices '
-          'on the same Wi-Fi network.',
-          style: TextStyle(
-            color: _panelMuted.withValues(alpha: 0.95),
-            fontSize: 13.5,
-            height: 1.45,
-          ),
-        ),
-        const SizedBox(height: 18),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
+    if (pairing) {
+      return _PairingCard(
+        key: _pairingKey,
+        inputKey: _inputKey,
+        controller: _pin,
+        focusNode: _pinFocus,
+        pcName: service.device?.name ?? 'your PC',
+        compact: codeFirst,
+        busy: _submitting,
+        error: _codeError ?? service.error,
+        onSubmit: _pair,
+        onChangePc: _changePc,
+        showHelp: _showHelp,
+        onHelp: () => setState(() => _showHelp = !_showHelp),
+        onChanged: (_) {
+          if (_codeError != null) setState(() => _codeError = null);
+          service.clearError();
+        },
+      );
+    }
+    if (_busy) {
+      return _Surface(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _PrimaryButton(
-              icon: discovering
-                  ? Icons.hourglass_top_rounded
-                  : Icons.wifi_find_rounded,
-              label: discovering ? 'Searching…' : 'Find my PC',
-              onPressed: discovering ? null : service.discover,
+            const _Pill(
+              label: 'CONNECTING',
+              icon: Icons.wifi_rounded,
+              color: _amber,
             ),
-            if (saved != null)
-              _SecondaryButton(
-                icon: Icons.link_rounded,
-                label: 'Reconnect to ${saved.name}',
-                onPressed: connecting ? null : _reconnect,
-              ),
-            if (saved != null)
-              _GhostButton(label: 'Forget', onPressed: service.forgetSaved),
+            const SizedBox(height: 18),
+            Text(service.device?.name ?? 'Your PC', style: _title),
+            const SizedBox(height: 8),
+            const Text(
+              'Opening the connection. Keep Win Deck Agent running on your PC.',
+              style: _body,
+            ),
+            const SizedBox(height: 22),
+            const LinearProgressIndicator(
+              color: _accent,
+              backgroundColor: _border,
+              minHeight: 3,
+            ),
           ],
         ),
-        if (service.devices.isNotEmpty) ...[
-          const SizedBox(height: 22),
-          const _SectionLabel('Found on your network'),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final device in service.devices)
+      );
+    }
+    if (service.isConnected) {
+      return _Surface(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const _IconBadge(icon: Icons.check_rounded, color: _green),
+            const SizedBox(height: 16),
+            const Text("You're connected", style: _title),
+            const SizedBox(height: 8),
+            Text(
+              'Your deck is ready to control ${service.device?.name ?? 'your PC'}.',
+              style: _body,
+            ),
+            const SizedBox(height: 18),
+            _ActionButton(
+              label: 'Go to deck',
+              icon: Icons.grid_view_rounded,
+              onPressed: widget.onClose,
+            ),
+          ],
+        ),
+      );
+    }
+    final searching = _searching || service.isDiscovering;
+    final saved = service.savedDevice;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (saved != null) ...[
+          _Surface(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _Eyebrow('YOUR PAIRED PC'),
+                const SizedBox(height: 12),
                 _DeviceTile(
-                  device: device,
-                  onTap: connecting ? null : () => service.connect(device),
+                  device: saved,
+                  trusted: true,
+                  onTap: searching
+                      ? null
+                      : () => _connect(saved, reconnect: true),
+                  action: 'Reconnect',
                 ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: searching ? null : _forget,
+                    child: const Text(
+                      'Forget this PC',
+                      style: TextStyle(color: _muted, fontSize: 12),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        _Surface(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const _Eyebrow('01 / FIND YOUR COMPUTER'),
+              const SizedBox(height: 8),
+              _DiscoveryHeader(searching: searching, onSearch: _search),
+              const SizedBox(height: 18),
+              if (searching) ...[
+                const LinearProgressIndicator(
+                  color: _accent,
+                  backgroundColor: _border,
+                  minHeight: 3,
+                ),
+                const SizedBox(height: 14),
+                Semantics(
+                  liveRegion: true,
+                  child: const Text(
+                    'Looking for PCs on your Wi-Fi…',
+                    style: _body,
+                  ),
+                ),
+                if (service.devices.isNotEmpty) const SizedBox(height: 14),
+              ],
+              if (service.devices.isNotEmpty)
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final columns =
+                        constraints.maxWidth >= 620 &&
+                            MediaQuery.textScalerOf(context).scale(14) < 20
+                        ? 2
+                        : 1;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            '${service.devices.length} ${service.devices.length == 1 ? 'PC' : 'PCs'} found · select yours to continue',
+                            style: const TextStyle(color: _green, fontSize: 12),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            for (final device in service.devices)
+                              SizedBox(
+                                width:
+                                    (constraints.maxWidth -
+                                        (columns - 1) * 10) /
+                                    columns,
+                                child: _DeviceTile(
+                                  key: ValueKey('discovered-${device.address}'),
+                                  device: device,
+                                  trusted: saved == device,
+                                  onTap: () => _connect(device),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    );
+                  },
+                )
+              else if (!searching)
+                _EmptyDiscovery(searched: _hasSearched),
             ],
           ),
+        ),
+        if (_localError ?? service.error case final error?) ...[
+          const SizedBox(height: 12),
+          _ErrorNotice(error),
         ],
-        if (pairing) ...[
-          const SizedBox(height: 22),
-          _PairingCard(controller: _pinController, onSubmit: _pair),
-        ],
-        if (connecting) ...[
-          const SizedBox(height: 18),
-          const _WorkingRow(label: 'Connecting over Wi-Fi…'),
-        ],
-        if (service.error != null) ...[
-          const SizedBox(height: 16),
-          _ErrorText(service.error!),
-        ],
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => setState(() => _showHelp = !_showHelp),
+            icon: Icon(
+              _showHelp
+                  ? Icons.expand_less_rounded
+                  : Icons.help_outline_rounded,
+              size: 17,
+            ),
+            label: Text(
+              _showHelp ? 'Hide connection tips' : "Can't find your PC?",
+            ),
+            style: TextButton.styleFrom(foregroundColor: _muted),
+          ),
+        ),
+        if (_showHelp) const _ConnectionHelp(),
       ],
     );
   }
-
-  Future<void> _reconnect() async {
-    final connected = await widget.service.reconnectSaved();
-    if (!mounted || connected) return;
-    if (widget.service.state == PcConnectionState.pairing) {
-      _pinController.clear();
-    }
-  }
-
-  Future<void> _pair() async {
-    final ok = await widget.service.pair(_pinController.text);
-    if (ok && mounted) {
-      _pinController.clear();
-    }
-  }
 }
 
-const Color _accent = Color(0xFF2F86FF);
+const _title = TextStyle(
+  color: Color(0xFFF3F6FB),
+  fontSize: 20,
+  fontWeight: FontWeight.w600,
+  letterSpacing: -0.3,
+);
+const _body = TextStyle(color: _muted, fontSize: 13, height: 1.5);
 
-String _statusLabel(PcConnectionState state) {
-  switch (state) {
-    case PcConnectionState.connected:
-      return 'ONLINE';
-    case PcConnectionState.discovering:
-      return 'SEARCHING';
-    case PcConnectionState.connecting:
-      return 'CONNECTING';
-    case PcConnectionState.pairing:
-      return 'PAIRING';
-    case PcConnectionState.idle:
-      return 'OFFLINE';
-  }
-}
-
-class _StatusChip extends StatelessWidget {
-  const _StatusChip({required this.label, required this.state});
-
-  final String label;
-  final PcConnectionState state;
+class _Surface extends StatelessWidget {
+  const _Surface({required this.child, this.accent = false, this.padding = 18});
+  final Widget child;
+  final bool accent;
+  final double padding;
 
   @override
-  Widget build(BuildContext context) {
-    final color = switch (state) {
-      PcConnectionState.connected => _pcGreen,
-      PcConnectionState.discovering ||
-      PcConnectionState.connecting ||
-      PcConnectionState.pairing => _pcAmber,
-      PcConnectionState.idle => const Color(0xFF7B838F),
-    };
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.32)),
+  Widget build(BuildContext context) => Container(
+    padding: EdgeInsets.all(padding),
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: accent
+            ? const [Color(0xFF152F50), Color(0xFF132333)]
+            : const [Color(0xFF1C2A38), _surface],
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: accent ? const Color(0xFF315780) : _border),
+    ),
+    child: child,
+  );
+}
+
+class _SetupGuide extends StatelessWidget {
+  const _SetupGuide({required this.compact});
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) => _Surface(
+    accent: true,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _Pill(label: 'NO CABLES NEEDED', icon: Icons.wifi_rounded),
+        SizedBox(height: compact ? 18 : 24),
+        ExcludeSemantics(
+          child: Row(
+            children: [
+              _IconBadge(
+                icon: Icons.desktop_windows_rounded,
+                size: compact ? 48 : 60,
+              ),
+              const Expanded(
+                child: Center(
+                  child: Icon(Icons.more_horiz_rounded, color: _accent),
+                ),
+              ),
+              _IconBadge(
+                icon: Icons.smartphone_rounded,
+                size: compact ? 42 : 48,
+              ),
+            ],
           ),
-          const SizedBox(width: 7),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.2,
-            ),
+        ),
+        SizedBox(height: compact ? 18 : 22),
+        const Text('Your phone.\nYour control center.', style: _title),
+        const SizedBox(height: 12),
+        Text(
+          compact
+              ? 'Pair once. Reconnect any time.'
+              : 'Pair once with a code. Reconnect whenever you need your deck.',
+          style: _body,
+        ),
+        if (!compact) ...[
+          const SizedBox(height: 20),
+          const _GuideStep(
+            number: '1',
+            title: 'Same Wi-Fi',
+            detail: 'Phone and PC on one network.',
+          ),
+          const SizedBox(height: 14),
+          const _GuideStep(
+            number: '2',
+            title: 'Choose your PC',
+            detail: 'Find the agent nearby.',
+          ),
+          const SizedBox(height: 14),
+          const _GuideStep(
+            number: '3',
+            title: 'Enter its code',
+            detail: 'Six digits, shown on your PC.',
           ),
         ],
-      ),
-    );
-  }
+      ],
+    ),
+  );
 }
 
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.label);
-
-  final String label;
+class _GuideStep extends StatelessWidget {
+  const _GuideStep({
+    required this.number,
+    required this.title,
+    required this.detail,
+  });
+  final String number;
+  final String title;
+  final String detail;
 
   @override
-  Widget build(BuildContext context) {
-    return Text(
-      label.toUpperCase(),
-      style: const TextStyle(
-        color: Color(0xFF7E8794),
-        fontSize: 10.5,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 1.6,
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Container(
+        width: 25,
+        height: 25,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: _accent.withValues(alpha: 0.14),
+          shape: BoxShape.circle,
+        ),
+        child: Text(
+          number,
+          style: const TextStyle(
+            color: _accent,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
-    );
-  }
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              detail,
+              style: const TextStyle(color: _muted, fontSize: 12, height: 1.4),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+class _EmptyDiscovery extends StatelessWidget {
+  const _EmptyDiscovery({required this.searched});
+  final bool searched;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+    decoration: BoxDecoration(
+      color: _background.withValues(alpha: 0.5),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Column(
+      children: [
+        Icon(
+          searched ? Icons.wifi_off_rounded : Icons.desktop_windows_outlined,
+          color: _muted,
+          size: 28,
+        ),
+        const SizedBox(height: 10),
+        Text(
+          searched ? 'No PCs found yet' : 'Your PC will appear here',
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          searched
+              ? 'Check Wi-Fi and keep the agent open, then search again.'
+              : 'Tap Find my PC to look on your Wi-Fi.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: _muted, fontSize: 12, height: 1.5),
+        ),
+      ],
+    ),
+  );
+}
+
+class _DiscoveryHeader extends StatelessWidget {
+  const _DiscoveryHeader({required this.searching, required this.onSearch});
+  final bool searching;
+  final VoidCallback onSearch;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final horizontal =
+          constraints.maxWidth >= 370 &&
+          MediaQuery.textScalerOf(context).scale(14) < 20;
+      final action = _ActionButton(
+        label: searching ? 'Searching…' : 'Find my PC',
+        icon: searching
+            ? Icons.wifi_tethering_rounded
+            : Icons.wifi_find_rounded,
+        onPressed: searching ? null : onSearch,
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (horizontal)
+            Row(
+              children: [
+                const Expanded(child: Text('Nearby PCs', style: _title)),
+                const SizedBox(width: 12),
+                action,
+              ],
+            )
+          else
+            const Text('Nearby PCs', style: _title),
+          const SizedBox(height: 8),
+          const Text(
+            'Open Win Deck Agent on your PC and connect both devices to the same Wi-Fi.',
+            style: _body,
+          ),
+          if (!horizontal) ...[const SizedBox(height: 16), action],
+        ],
+      );
+    },
+  );
 }
 
 class _DeviceTile extends StatelessWidget {
-  const _DeviceTile({required this.device, required this.onTap});
-
+  const _DeviceTile({
+    super.key,
+    required this.device,
+    required this.onTap,
+    this.trusted = false,
+    this.action,
+  });
   final PcDevice device;
   final VoidCallback? onTap;
+  final bool trusted;
+  final String? action;
 
   @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: _panelSurface,
-      borderRadius: BorderRadius.circular(14),
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    enabled: onTap != null,
+    label: '${action ?? 'Select'} ${device.name}',
+    child: Material(
+      color: const Color(0xFF132131),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Color(0xFF34516F)),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          width: 244,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: _panelBorder),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
           child: Row(
             children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: _accent.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(
-                  Icons.desktop_windows_rounded,
-                  color: _accent,
-                  size: 18,
-                ),
-              ),
-              const SizedBox(width: 11),
+              const _IconBadge(icon: Icons.desktop_windows_rounded, size: 38),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       device.name,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        color: Color(0xFFEDF0F4),
-                        fontSize: 13.5,
+                        color: Colors.white,
+                        fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 5),
                     Text(
-                      'Pair over Wi-Fi',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      trusted
+                          ? 'Paired with this phone'
+                          : 'Available over Wi-Fi',
                       style: const TextStyle(
-                        color: Color(0xFF7E8794),
+                        color: _muted,
                         fontSize: 11.5,
+                        height: 1.4,
                       ),
+                    ),
+                    if (action != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        action!,
+                        style: const TextStyle(
+                          color: _accent,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(
+                trusted ? Icons.link_rounded : Icons.chevron_right_rounded,
+                color: _accent,
+                size: 20,
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _PairingCard extends StatelessWidget {
+  const _PairingCard({
+    super.key,
+    required this.inputKey,
+    required this.controller,
+    required this.focusNode,
+    required this.pcName,
+    required this.compact,
+    required this.busy,
+    required this.error,
+    required this.onSubmit,
+    required this.onChangePc,
+    required this.onChanged,
+    required this.showHelp,
+    required this.onHelp,
+  });
+
+  final GlobalKey inputKey;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String pcName;
+  final bool compact;
+  final bool busy;
+  final String? error;
+  final VoidCallback onSubmit;
+  final VoidCallback onChangePc;
+  final ValueChanged<String> onChanged;
+  final bool showHelp;
+  final VoidCallback onHelp;
+
+  @override
+  Widget build(BuildContext context) => _Surface(
+    accent: true,
+    padding: compact ? 10 : 20,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!compact) ...[
+          const _Eyebrow('02 / PAIR YOUR PHONE'),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              const _IconBadge(icon: Icons.lock_outline_rounded, color: _green),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('One code. Your PC.', style: _title),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Pair with $pcName',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: _body,
                     ),
                   ],
                 ),
               ),
-              const Icon(
-                Icons.chevron_right_rounded,
-                color: Color(0xFF6E7683),
-                size: 18,
-              ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PairingCard extends StatelessWidget {
-  const _PairingCard({required this.controller, required this.onSubmit});
-
-  final TextEditingController controller;
-  final Future<void> Function() onSubmit;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: _pcAmber.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _pcAmber.withValues(alpha: 0.25)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.key_rounded, color: _pcAmber, size: 18),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Pair this phone',
-                  style: TextStyle(
-                    color: Color(0xFFF3E5CE),
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
+          const SizedBox(height: 16),
+        ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final horizontal =
+                constraints.maxWidth >= 450 &&
+                MediaQuery.textScalerOf(context).scale(14) < 21;
+            return Flex(
+              direction: horizontal ? Axis.horizontal : Axis.vertical,
+              crossAxisAlignment: horizontal
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  flex: horizontal ? 1 : 0,
+                  child: TextField(
+                    key: inputKey,
+                    controller: controller,
+                    focusNode: focusNode,
+                    cursorColor: _accent,
+                    readOnly: busy,
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.done,
+                    autofillHints: const [AutofillHints.oneTimeCode],
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(6),
+                    ],
+                    onChanged: onChanged,
+                    onSubmitted: (_) => onSubmit(),
+                    // A phone's code-first form already supplies its own
+                    // padding. Extra reveal padding wastes the last visible
+                    // line above a tall keyboard at large text scales.
+                    scrollPadding: compact
+                        ? EdgeInsets.zero
+                        : const EdgeInsets.all(8),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 7,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                    decoration: InputDecoration(
+                      labelText: 'Pairing code',
+                      hintText: '000000',
+                      labelStyle: const TextStyle(
+                        color: _muted,
+                        fontSize: 13,
+                        letterSpacing: 0,
+                      ),
+                      hintStyle: const TextStyle(
+                        color: Color(0xFF5F7894),
+                        letterSpacing: 7,
+                      ),
+                      filled: true,
+                      fillColor: const Color(0xFF0C1A29),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 16,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(13),
+                        borderSide: BorderSide(
+                          color: error == null ? const Color(0xFF41648B) : _red,
+                        ),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(13),
+                        borderSide: BorderSide(
+                          color: error == null ? _accent : _red,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Open “Show pairing code” from the WinDeck Agent tray icon and '
-            'enter the 6-digit code below.',
-            style: TextStyle(
-              color: Color(0xFFB9A98E),
-              fontSize: 12.5,
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 12),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 330),
-            child: _InputWithAction(
-              input: TextField(
-                controller: controller,
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(6),
-                ],
-                onSubmitted: (_) => onSubmit(),
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 4,
+                SizedBox(
+                  width: horizontal ? 12 : 0,
+                  height: horizontal ? 0 : 12,
                 ),
-                decoration: _inputDecoration(hint: '000000'),
-              ),
-              action: _PrimaryButton(
-                icon: Icons.lock_open_rounded,
-                label: 'Pair',
-                onPressed: onSubmit,
-              ),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: controller,
+                  builder: (context, value, _) => _ActionButton(
+                    label: busy ? 'Pairing…' : 'Pair & connect',
+                    icon: busy
+                        ? Icons.hourglass_top_rounded
+                        : Icons.link_rounded,
+                    onPressed: busy || value.text.length != 6 ? null : onSubmit,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        if (error != null) ...[
+          const SizedBox(height: 12),
+          _ErrorNotice(error!),
+        ],
+        if (busy) ...[
+          const SizedBox(height: 14),
+          const LinearProgressIndicator(
+            color: _accent,
+            backgroundColor: _border,
+            minHeight: 3,
+          ),
+          const SizedBox(height: 8),
+          Semantics(
+            liveRegion: true,
+            child: const Text('Checking the code with your PC…', style: _body),
+          ),
+        ],
+        if (!compact) ...[
+          const SizedBox(height: 14),
+          const Text(
+            'Enter the 6-digit code from Connection in the Windows agent.',
+            style: _body,
+          ),
+        ],
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            TextButton.icon(
+              onPressed: busy ? null : onChangePc,
+              style: TextButton.styleFrom(foregroundColor: _accent),
+              icon: const Icon(Icons.arrow_back_rounded, size: 16),
+              label: const Text('Choose another PC'),
+            ),
+            TextButton(
+              onPressed: onHelp,
+              style: TextButton.styleFrom(foregroundColor: _muted),
+              child: Text(showHelp ? 'Hide code help' : "Where's my code?"),
+            ),
+          ],
+        ),
+        if (showHelp) ...[
+          const SizedBox(height: 8),
+          const Text(
+            'On your PC, open Win Deck Agent → Connection → Show pairing code. '
+            'You can also choose “Show pairing code…” from its tray icon.',
+            style: _body,
+          ),
+        ],
+        if (!compact) ...[
+          const SizedBox(height: 12),
+          const Text(
+            'Pair only with a PC you trust. Your phone will remember this pairing.',
+            style: TextStyle(color: _muted, fontSize: 11.5, height: 1.5),
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+class _ConnectionHelp extends StatelessWidget {
+  const _ConnectionHelp();
+
+  @override
+  Widget build(BuildContext context) => const _Surface(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'A quick connection checklist',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        SizedBox(height: 16),
+        _GuideStep(
+          number: '1',
+          title: 'Keep the agent open',
+          detail: 'Start Win Deck Agent on your Windows PC.',
+        ),
+        SizedBox(height: 14),
+        _GuideStep(
+          number: '2',
+          title: 'Use the same Wi-Fi',
+          detail: 'Avoid guest networks or VPNs that block local devices.',
+        ),
+        SizedBox(height: 14),
+        _GuideStep(
+          number: '3',
+          title: 'Allow local discovery',
+          detail: 'Allow Win Deck Agent through Windows Firewall on your private network, then search again.',
+        ),
+      ],
+    ),
+  );
+}
+
+class _ErrorNotice extends StatelessWidget {
+  const _ErrorNotice(this.message);
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _red.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _red.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.info_outline_rounded, size: 17, color: _red),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(color: _red, fontSize: 12.5, height: 1.4),
             ),
           ),
         ],
       ),
-    );
-  }
+    ),
+  );
 }
 
-class _InputWithAction extends StatelessWidget {
-  const _InputWithAction({required this.input, required this.action});
-
-  final Widget input;
-  final Widget action;
-
+class _Eyebrow extends StatelessWidget {
+  const _Eyebrow(this.text);
+  final String text;
   @override
-  Widget build(BuildContext context) {
-    final textSize = MediaQuery.textScalerOf(context).scale(14);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final horizontal = constraints.maxWidth >= 190 + textSize * 5;
-        return Flex(
-          direction: horizontal ? Axis.horizontal : Axis.vertical,
-          crossAxisAlignment: horizontal
-              ? CrossAxisAlignment.center
-              : CrossAxisAlignment.stretch,
-          children: [
-            if (horizontal) Expanded(child: input) else input,
-            const SizedBox(width: 10, height: 8),
-            action,
-          ],
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => Text(
+    text,
+    style: const TextStyle(
+      color: _accent,
+      fontSize: 10,
+      fontWeight: FontWeight.w600,
+      letterSpacing: 1.2,
+    ),
+  );
 }
 
-class _WorkingRow extends StatelessWidget {
-  const _WorkingRow({required this.label});
+class _IconBadge extends StatelessWidget {
+  const _IconBadge({required this.icon, this.size = 42, this.color = _accent});
+  final IconData icon;
+  final double size;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(size * 0.29),
+      border: Border.all(color: color.withValues(alpha: 0.25)),
+    ),
+    child: Icon(icon, color: color, size: size * 0.5),
+  );
+}
 
+class _Pill extends StatelessWidget {
+  const _Pill({required this.label, required this.icon, this.color = _accent});
   final String label;
-
+  final IconData icon;
+  final Color color;
   @override
-  Widget build(BuildContext context) {
-    return Row(
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.1),
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: color.withValues(alpha: 0.18)),
+    ),
+    child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const SizedBox(
-          width: 15,
-          height: 15,
-          child: CircularProgressIndicator(strokeWidth: 2, color: _accent),
-        ),
-        const SizedBox(width: 10),
+        Icon(icon, size: 14, color: color),
+        const SizedBox(width: 7),
         Flexible(
           child: Text(
             label,
-            style: const TextStyle(color: Color(0xFFAEB5C0), fontSize: 12.5),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ErrorText extends StatelessWidget {
-  const _ErrorText(this.message);
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Icon(Icons.error_outline_rounded, color: _pcRed, size: 16),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            message,
-            style: const TextStyle(
-              color: Color(0xFFE7A2A2),
-              fontSize: 12,
-              height: 1.35,
+            style: TextStyle(
+              color: color,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),
       ],
-    );
-  }
-}
-
-class _PrimaryButton extends StatelessWidget {
-  const _PrimaryButton({
-    required this.icon,
-    required this.label,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return FilledButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 17),
-      label: Text(label),
-      style: FilledButton.styleFrom(
-        backgroundColor: _accent,
-        foregroundColor: Colors.white,
-        disabledBackgroundColor: const Color(0xFF242830),
-        disabledForegroundColor: const Color(0xFF7E8794),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-      ),
-    );
-  }
-}
-
-class _SecondaryButton extends StatelessWidget {
-  const _SecondaryButton({
-    required this.icon,
-    required this.label,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return OutlinedButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 17),
-      label: Text(label),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: const Color(0xFFD7DCE3),
-        side: const BorderSide(color: _panelBorder),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
-      ),
-    );
-  }
-}
-
-class _GhostButton extends StatelessWidget {
-  const _GhostButton({required this.label, required this.onPressed});
-
-  final String label;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return TextButton(
-      onPressed: onPressed,
-      style: TextButton.styleFrom(
-        foregroundColor: const Color(0xFFAEB5C0),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
-      ),
-      child: Text(label),
-    );
-  }
-}
-
-InputDecoration _inputDecoration({required String hint, IconData? icon}) {
-  return InputDecoration(
-    hintText: hint,
-    hintStyle: const TextStyle(color: Color(0xFF626A76), fontSize: 13),
-    prefixIcon: icon == null
-        ? null
-        : Icon(icon, size: 17, color: const Color(0xFF7E8794)),
-    isDense: true,
-    filled: true,
-    fillColor: const Color(0xFF121418),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(11),
-      borderSide: const BorderSide(color: _panelBorder),
     ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(11),
-      borderSide: const BorderSide(color: _accent),
+  );
+}
+
+class _ActionButton extends StatelessWidget {
+  const _ActionButton({
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+  });
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  @override
+  Widget build(BuildContext context) => FilledButton.icon(
+    onPressed: onPressed,
+    icon: Icon(icon, size: 18),
+    label: Text(label),
+    style: FilledButton.styleFrom(
+      backgroundColor: const Color(0xFF1D70E5),
+      foregroundColor: Colors.white,
+      disabledBackgroundColor: const Color(0xFF283C54),
+      disabledForegroundColor: const Color(0xFF91A4BA),
+      minimumSize: const Size(0, 46),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      textStyle: Theme.of(context).textTheme.labelLarge
+          ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ),
   );
 }
