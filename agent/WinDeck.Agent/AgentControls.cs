@@ -2,6 +2,30 @@ using System.Drawing.Drawing2D;
 
 namespace WinDeck.Agent;
 
+internal sealed class DeckPageViewport : Panel
+{
+    public DeckPageViewport()
+    {
+        AutoScroll = true;
+        Dock = DockStyle.Fill;
+        Margin = Padding.Empty;
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+            // Buffer the whole page, including native child windows (TextBox,
+            // ListBox and labels). Form.DoubleBuffered doesn't cover children.
+            parameters.ExStyle |= 0x02000000; // WS_EX_COMPOSITED
+            return parameters;
+        }
+    }
+}
+
 internal sealed class DeckActionButton : Button
 {
     private readonly DeckButtonInput _input;
@@ -21,6 +45,8 @@ internal sealed class DeckActionButton : Button
 internal sealed class DeckChoiceButton : RadioButton
 {
     private readonly DeckButtonInput _input;
+    [System.ComponentModel.DefaultValue(null)]
+    public string? Glyph { get; set; }
 
     public DeckChoiceButton()
     {
@@ -149,6 +175,17 @@ internal static class DeckPaint
         var radius = button.LogicalToDeviceUnits(8);
         using var fill = new SolidBrush(color);
         Fill(graphics, bounds, fill, radius);
+        if (!button.Enabled)
+        {
+            using var muted = new SolidBrush(Color.FromArgb(65, AgentTheme.Background));
+            Fill(graphics, bounds, muted, radius);
+        }
+        if (selected && button is DeckChoiceButton { Glyph: not null })
+        {
+            Fill(graphics, new Rectangle(button.LogicalToDeviceUnits(3), button.LogicalToDeviceUnits(12),
+                button.LogicalToDeviceUnits(3), bounds.Height - button.LogicalToDeviceUnits(24)),
+                AgentTheme.AccentSoft, button.LogicalToDeviceUnits(2));
+        }
         if (button.Enabled && button.Focused && showFocusCues && !input.FocusedByMouse)
         {
             var inset = button.LogicalToDeviceUnits(2);
@@ -159,6 +196,14 @@ internal static class DeckPaint
             bounds.Top,
             bounds.Right - button.Padding.Right - 3,
             bounds.Bottom);
+        if (button is DeckChoiceButton { Glyph: { } glyph })
+        {
+            var glyphBounds = new Rectangle(button.LogicalToDeviceUnits(15), 0, button.LogicalToDeviceUnits(24), bounds.Height);
+            TextRenderer.DrawText(graphics, glyph, button.Font, glyphBounds, button.ForeColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            textBounds.X += button.LogicalToDeviceUnits(32);
+            textBounds.Width = Math.Max(0, textBounds.Width - button.LogicalToDeviceUnits(32));
+        }
         var alignment = button.TextAlign == ContentAlignment.MiddleLeft
             ? TextFormatFlags.Left
             : TextFormatFlags.HorizontalCenter;
@@ -258,13 +303,13 @@ internal sealed class ShortcutLibraryList : ListBox
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        ItemHeight = LogicalToDeviceUnits(32);
+        ItemHeight = LogicalToDeviceUnits(40);
     }
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
         base.OnDpiChangedAfterParent(e);
-        ItemHeight = LogicalToDeviceUnits(32);
+        ItemHeight = LogicalToDeviceUnits(40);
     }
 
     protected override void OnDrawItem(DrawItemEventArgs e)
@@ -347,6 +392,9 @@ internal sealed class GridPreview : Control
         using var frame = new SolidBrush(Color.FromArgb(10, 13, 18));
         DeckPaint.PaintShape(graphics, phone, frame, Scale(phone, 23), Color.FromArgb(59, 71, 91));
         DeckPaint.Fill(graphics, screen, PhoneBackground, Scale(phone, 17));
+        if (Focused && ShowFocusCues)
+            ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(phone, 2, 2),
+                AgentTheme.AccentSoft, BackColor);
         DrawToolbar(graphics, phone, screen);
 
         using var labelFont = new Font("Segoe UI", Scale(phone, 10), FontStyle.Regular, GraphicsUnit.Pixel);
@@ -403,9 +451,9 @@ internal sealed class GridPreview : Control
 
     private static void DrawToolbar(Graphics graphics, Rectangle phone, Rectangle screen)
     {
-        var width = screen.Width * 53 / 100;
+        var width = screen.Width * 44 / 100;
         var bar = new Rectangle(screen.Left + (screen.Width - width) / 2, screen.Top + Scale(phone, 9),
-            width, Scale(phone, 30));
+            width, Scale(phone, 26));
         var clock = new Rectangle(screen.Left + Scale(phone, 27), bar.Top, Scale(phone, 62), bar.Height);
         using var clockFont = new Font("Segoe UI", Scale(phone, 18), FontStyle.Regular, GraphicsUnit.Pixel);
         using var smallFont = new Font("Segoe UI Semibold", Scale(phone, 9), FontStyle.Regular, GraphicsUnit.Pixel);
@@ -417,7 +465,7 @@ internal sealed class GridPreview : Control
 
         for (var profile = 0; profile < 3; profile++)
         {
-            var button = Part(0.25f + profile, 0.93f);
+            var button = Part(0.25f + profile * 1.5f, 1.4f);
             if (profile == 0)
             {
                 Gradient(graphics, button, Color.FromArgb(58, 135, 255), Color.FromArgb(18, 93, 244), Scale(phone, 7));
@@ -426,23 +474,14 @@ internal sealed class GridPreview : Control
             DrawProfileGlyph(graphics, glyph, profile, AgentTheme.TextPrimary);
         }
 
-        var battery = Part(3.42f, 2.39f);
-        DeckPaint.Fill(graphics, battery, Color.FromArgb(32, 35, 39), Scale(phone, 8));
-        var charge = new Rectangle(battery.Left + Scale(phone, 5), battery.Top + (battery.Height - Scale(phone, 7)) / 2,
-            Scale(phone, 13), Scale(phone, 7));
-        DeckPaint.Fill(graphics, charge, Color.FromArgb(75, 94, 84), Scale(phone, 2));
-        DeckPaint.Fill(graphics, Rectangle.Inflate(charge, -1, -1), AgentTheme.Green, Scale(phone, 2));
-        DrawText(graphics, "86%", smallFont,
-            new Rectangle(charge.Right, battery.Top, Math.Max(1, battery.Right - charge.Right), battery.Height), AgentTheme.TextPrimary);
-
-        var connect = Part(5.98f, 2.96f);
+        var connect = Part(5.0f, 3.4f);
         DeckPaint.Fill(graphics, connect, Color.FromArgb(34, 37, 43), Scale(phone, 8));
         var dot = Scale(phone, 4);
         using var status = new SolidBrush(Color.FromArgb(148, 156, 168));
         graphics.FillEllipse(status, connect.Left + Scale(phone, 5), connect.Top + (connect.Height - dot) / 2, dot, dot);
         DrawText(graphics, "Connect", smallFont,
             Rectangle.FromLTRB(connect.Left + Scale(phone, 11), connect.Top, connect.Right, connect.Bottom), AgentTheme.TextSecondary);
-        DrawProfileGlyph(graphics, Rectangle.Inflate(Part(9.05f, 0.7f), -Scale(phone, 2), -Scale(phone, 5)),
+        DrawProfileGlyph(graphics, Rectangle.Inflate(Part(8.8f, 0.9f), -Scale(phone, 2), -Scale(phone, 4)),
             3, AgentTheme.TextSecondary);
     }
 
@@ -513,12 +552,12 @@ internal sealed class GridPreview : Control
 
     private Rectangle SlotBounds(Rectangle phone, int slot)
     {
-        var padding = Scale(phone, 27);
-        var gap = Scale(phone, 8);
+        var padding = Scale(phone, 50);
+        var gap = Scale(phone, 10);
         var top = phone.Top + Scale(phone, 51);
         var width = (phone.Width - 2 * padding - (_columns - 1) * gap) / _columns;
         var available = phone.Bottom - Scale(phone, 18) - top;
-        var height = Math.Min((int)(width * 0.8), (available - (_rows - 1) * gap) / _rows);
+        var height = Math.Min((int)(width * 0.8), (int)((available - (_rows - 1) * gap) / _rows * 0.94));
         top += (available - _rows * height - (_rows - 1) * gap) / 2;
         return new Rectangle(phone.Left + padding + slot % _columns * (width + gap),
             top + slot / _columns * (height + gap), width, height);
@@ -561,8 +600,20 @@ internal sealed class GridPreview : Control
         Invalidate();
     }
 
+    protected override void OnGotFocus(EventArgs e)
+    {
+        base.OnGotFocus(e);
+        Invalidate();
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        base.OnLostFocus(e);
+        Invalidate();
+    }
+
     protected override bool IsInputKey(Keys keyData)
-        => keyData is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Enter || base.IsInputKey(keyData);
+        => keyData is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Enter or Keys.Delete || base.IsInputKey(keyData);
 
     protected override void OnKeyDown(KeyEventArgs e)
     {

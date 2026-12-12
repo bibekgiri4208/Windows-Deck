@@ -17,7 +17,7 @@ const Color _openAppGreen = Color(0xFF43DD82);
 const Color _accentBlueDeep = Color(0xFF125DF4);
 
 const double _profileButtonWidth = 44;
-const double _profileButtonHeight = 38;
+const double _profileButtonHeight = 34;
 const double _profileButtonGap = 4;
 const Duration _profileSlideDuration = Duration(milliseconds: 320);
 
@@ -477,7 +477,7 @@ class _HomeScreenState extends State<HomeScreen>
                   4 => 1020.0,
                   _ => 560.0,
                 };
-                const gridScale = 0.92;
+                final gridScale = productivity ? 0.86 : 0.92;
                 final gridWidth =
                     (width - horizontalPadding * 2).clamp(0.0, maxGridWidth) *
                     gridScale;
@@ -555,7 +555,9 @@ class _HomeScreenState extends State<HomeScreen>
                                 );
                                 final cardHeight = math.min(
                                   math.max(40.0, cardWidth * 0.8),
-                                  fitCardHeight,
+                                  productivity
+                                      ? math.max(40.0, fitCardHeight * 0.94)
+                                      : fitCardHeight,
                                 );
                                 final gridHeight =
                                     rows * cardHeight + (rows - 1) * rowGap;
@@ -1345,7 +1347,7 @@ class _ProfileBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 8, vertical: 6),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 8, vertical: 4),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
@@ -1417,6 +1419,11 @@ class _ProfileBar extends StatelessWidget {
               return PopupMenuButton<PcGridProfile>(
                 tooltip: 'App grid presets',
                 position: PopupMenuPosition.under,
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(40, 36),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 icon: const Icon(
                   Icons.grid_view_rounded,
                   color: Color(0xFFC5CAD1),
@@ -1632,7 +1639,7 @@ class _PcConnectButton extends StatelessWidget {
     final badge = AnimatedContainer(
       duration: const Duration(milliseconds: 260),
       curve: Curves.easeOut,
-      padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 9, vertical: 7),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 9, vertical: 6),
       decoration: BoxDecoration(
         color: connected
             ? green.withValues(alpha: 0.12)

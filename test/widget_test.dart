@@ -247,6 +247,34 @@ void main() {
     expect(find.byTooltip('Productivity').hitTestable(), findsOneWidget);
   });
 
+  testWidgets('top bar and app cards use the compact sizing', (tester) async {
+    _mockStorage();
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 400);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
+    await tester.pumpAndSettle();
+
+    final bar = find.ancestor(
+      of: find.byTooltip('Productivity'),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Container && widget.child is Row,
+      ),
+    );
+    final card = find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == 'Chrome',
+    );
+    expect(tester.getSize(bar).height, lessThanOrEqualTo(48));
+    expect(tester.getSize(card).width, inExclusiveRange(140, 150));
+    expect(tester.getSize(card).height, inExclusiveRange(110, 120));
+    expect(find.byTooltip('App grid presets').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('PC connection').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('home screen shows the profile bar and deck apps', (
     tester,
   ) async {

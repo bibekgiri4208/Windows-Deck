@@ -36,6 +36,26 @@ dotnet publish agent/WinDeck.Agent -c Release -r win-x64 --self-contained false
 The agent lives in the notification area and shows a pairing window the first
 time it starts (or when you pick **Show pairing code…** from the tray menu).
 
+### Desktop workspace
+
+- **Connection** walks you through pairing, with a copyable code, manual
+  connection address, paired-device list and connection troubleshooting.
+- **Deck editor** lets you search PC apps or web links and drag them onto the
+  phone preview. Select a tile to move or remove it.
+- **Save & use profile** saves and activates your changes; they sync when your
+  phone connects. **Discard changes** restores the saved version. The window
+  warns before closing with unsaved edits.
+- Keyboard: **Ctrl+F** searches, **Enter** adds the selected library shortcut,
+  arrow keys select preview tiles, **Delete** removes a selected tile, and
+  **Ctrl+S** saves. **Esc** closes the window; the agent stays in the tray.
+
+Run the Windows UI smoke checks (isolated settings, no agent server) and capture
+screenshots at several window sizes:
+
+```powershell
+dotnet run --project agent/WinDeck.Agent.UiChecks -- "$env:TEMP\opencode\win-deck-ui-checks"
+```
+
 ### Pairing
 
 1. Run the agent on the PC. Allow it through the Windows Firewall prompt.

@@ -17,6 +17,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="WinDeck.Agent.UiChecks" />
     <!-- Kestrel gives us a WebSocket server that can bind to the LAN without
          the URL ACL / elevation headaches of HttpListener. -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

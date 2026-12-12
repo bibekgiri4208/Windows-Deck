@@ -4,11 +4,11 @@ namespace WinDeck.Agent;
 
 internal static class AgentTheme
 {
-    public static readonly Color Background = Color.FromArgb(13, 17, 25);
-    public static readonly Color Surface = Color.FromArgb(19, 24, 35);
-    public static readonly Color SurfaceRaised = Color.FromArgb(26, 33, 47);
-    public static readonly Color SurfaceHover = Color.FromArgb(36, 46, 65);
-    public static readonly Color Divider = Color.FromArgb(47, 59, 80);
+    public static readonly Color Background = Color.FromArgb(15, 18, 24);
+    public static readonly Color Surface = Color.FromArgb(21, 25, 33);
+    public static readonly Color SurfaceRaised = Color.FromArgb(28, 33, 43);
+    public static readonly Color SurfaceHover = Color.FromArgb(39, 47, 61);
+    public static readonly Color Divider = Color.FromArgb(49, 58, 73);
     public static readonly Color TextPrimary = Color.FromArgb(244, 246, 250);
     public static readonly Color TextSecondary = Color.FromArgb(171, 181, 196);
     public static readonly Color TextMuted = Color.FromArgb(144, 155, 173);
