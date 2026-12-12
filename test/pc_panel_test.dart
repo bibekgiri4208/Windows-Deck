@@ -158,6 +158,165 @@ Future<void> _showPanel(
 Finder get _pairButton => find.widgetWithText(FilledButton, 'Pair & connect');
 
 void main() {
+  testWidgets('connection surfaces use the deck charcoal palette', (
+    tester,
+  ) async {
+    final service = _PanelService()..found = [_pc];
+    await _showPanel(tester, service);
+    final frame = tester.widget<Container>(
+      find.byKey(const ValueKey('pc-connection-frame')),
+    );
+    final decoration = frame.decoration! as BoxDecoration;
+    expect((decoration.gradient! as LinearGradient).colors, const [
+      Color(0xFF1E2024),
+      Color(0xFF101114),
+    ]);
+    expect(decoration.border, Border.all(color: const Color(0xFF2A2D32)));
+    final cards = tester.widgetList<Container>(
+      find.descendant(
+        of: find.byKey(const ValueKey('pc-discovery-column')),
+        matching: find.byType(Container),
+      ),
+    );
+    expect(
+      cards.any((card) {
+        final style = card.decoration;
+        return style is BoxDecoration &&
+            style.gradient is LinearGradient &&
+            (style.gradient! as LinearGradient).colors.first ==
+                const Color(0xFF1F2226) &&
+            (style.gradient! as LinearGradient).colors.last ==
+                const Color(0xFF15171A);
+      }),
+      isTrue,
+    );
+    await tester.tap(find.text('Studio PC'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).decoration!.fillColor,
+      const Color(0xFF101114),
+    );
+  });
+
+  testWidgets('wide discovery keeps saved PC beside its own scrolling list', (
+    tester,
+  ) async {
+    final service = _PanelService()
+      ..saved = _pc
+      ..found = [
+        for (var i = 0; i < 12; i++)
+          PcDevice(
+            name: 'Computer $i',
+            host: '192.168.1.${20 + i}',
+            port: 47800,
+          ),
+      ];
+    await _showPanel(tester, service);
+    final primary = find.byKey(const ValueKey('pc-discovery-column'));
+    final secondary = find.byKey(const ValueKey('pc-details-column'));
+    final left = tester.getRect(primary);
+    final right = tester.getRect(secondary);
+    expect(right.left, greaterThan(left.right));
+    expect(right.top, closeTo(left.top, 0.01));
+    expect(find.text('Reconnect').hitTestable(), findsOneWidget);
+    final header = find.text('PC CONNECTION');
+    final headerBefore = tester.getRect(header);
+    expect(
+      find.ancestor(of: header, matching: find.byType(SingleChildScrollView)),
+      findsNothing,
+    );
+    await tester.drag(find.text('Computer 0'), const Offset(0, -180));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(primary).top, lessThan(left.top));
+    expect(tester.getRect(secondary), right);
+    expect(tester.getRect(header), headerBefore);
+    await tester.ensureVisible(find.text("Can't find your PC?"));
+    await tester.tap(find.text("Can't find your PC?"));
+    await tester.pumpAndSettle();
+    expect(find.text('A quick connection checklist'), findsOneWidget);
+    expect(tester.getRect(header), headerBefore);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'two nearby PCs fit without scrolling at the normal landscape size',
+    (tester) async {
+      final service = _PanelService()..found = [_pc, _otherPc];
+      await _showPanel(tester, service);
+      final scroll = find
+          .ancestor(
+            of: find.byKey(const ValueKey('pc-discovery-column')),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first;
+      final scrollable = find
+          .descendant(of: scroll, matching: find.byType(Scrollable))
+          .first;
+      expect(
+        tester.state<ScrollableState>(scrollable).position.maxScrollExtent,
+        0,
+      );
+      expect(find.text('Office PC').hitTestable(), findsOneWidget);
+      expect(find.text('Have your code ready').hitTestable(), findsOneWidget);
+    },
+  );
+
+  for (final (size, scale) in [
+    (const Size(390, 844), 1.0),
+    (const Size(844, 390), 1.6),
+  ]) {
+    testWidgets(
+      'discovery stacks for narrow or larger-text layouts $size @$scale',
+      (tester) async {
+        final service = _PanelService()
+          ..saved = _pc
+          ..found = [_otherPc];
+        await _showPanel(tester, service, size: size, scale: scale);
+        final primary = tester.getRect(
+          find.byKey(const ValueKey('pc-discovery-column')),
+        );
+        final secondary = tester.getRect(
+          find.byKey(const ValueKey('pc-details-column')),
+        );
+        expect(secondary.top, greaterThan(primary.bottom));
+        expect(secondary.left, closeTo(primary.left, 0.01));
+        await tester.ensureVisible(find.text('Reconnect'));
+        expect(find.text('Reconnect').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'pairing instructions sit to the right without moving the input',
+    (tester) async {
+      final service = _PanelService()
+        ..phase = PcConnectionState.pairing
+        ..selected = _pc;
+      await _showPanel(tester, service);
+      final form = tester.getRect(
+        find.byKey(const ValueKey('pc-pairing-form')),
+      );
+      final instructions = tester.getRect(
+        find.byKey(const ValueKey('pc-code-instructions')),
+      );
+      expect(instructions.left, greaterThan(form.right));
+      expect(find.text('Find your pairing code').hitTestable(), findsOneWidget);
+      final input = find.byType(TextField);
+      await tester.enterText(input, '123');
+      await tester.pumpAndSettle();
+      final field = tester.getRect(input);
+      final element = tester.element(input);
+      await tester.tap(find.text("Where's my code?"));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('If a code expires'), findsOneWidget);
+      expect(tester.element(input), same(element));
+      expect(tester.getRect(input), field);
+      expect(tester.widget<TextField>(input).controller!.text, '123');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'connection confirms, then fades and shrinks before closing once',
     (tester) async {

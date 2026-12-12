@@ -838,6 +838,19 @@ class _SystemView extends StatelessWidget {
       );
     }
 
+    Widget scrollArea(Widget child) => AnimatedBuilder(
+      animation: entranceController,
+      child: child,
+      builder: (context, child) => SingleChildScrollView(
+        // Cards cross the scroll area's edges on their way from the top bar.
+        // Clip only once they land, so scrolling remains contained afterward.
+        clipBehavior: entranceController.isCompleted
+            ? Clip.hardEdge
+            : Clip.none,
+        child: child,
+      ),
+    );
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -884,8 +897,8 @@ class _SystemView extends StatelessWidget {
             }
           }
 
-          return SingleChildScrollView(
-            child: Column(
+          return scrollArea(
+            Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 ...cards,
@@ -920,8 +933,8 @@ class _SystemView extends StatelessWidget {
             SizedBox(
               width: leftWidth,
               height: height,
-              child: SingleChildScrollView(
-                child: Column(
+              child: scrollArea(
+                Column(
                   children: [
                     SizedBox(
                       height: topHeight,

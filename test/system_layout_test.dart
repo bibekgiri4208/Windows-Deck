@@ -45,6 +45,84 @@ PcTelemetry _telemetryWithDrives(int driveCount) {
 }
 
 void main() {
+  for (final size in const [
+    Size(1024, 600),
+    Size(900, 240),
+    Size(480, 720),
+    Size(540, 240),
+  ]) {
+    testWidgets('system entrance is not clipped by scroll areas at $size', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final service = PcService();
+      addTearDown(service.dispose);
+      service.debugApplyTelemetry(_telemetryWithDrives(4));
+      await tester.pumpWidget(
+        MaterialApp(home: HomeScreen(pcService: service)),
+      );
+      await tester.pumpAndSettle();
+
+      final button = find.byTooltip('System');
+      final origin = tester.getCenter(button);
+      await tester.tap(button);
+      await tester.pump();
+
+      final content = find.byKey(const ValueKey('deck-content-bounds'));
+      final scrollAreas = find.descendant(
+        of: content,
+        matching: find.byType(SingleChildScrollView),
+      );
+      expect(scrollAreas, findsWidgets);
+      for (final label in ['CPU', 'GPU', 'MEMORY', 'UPTIME']) {
+        final slide = find
+            .ancestor(
+              of: find.text(label),
+              matching: find.byType(SlideTransition),
+            )
+            .first;
+        final card = find
+            .descendant(of: slide, matching: find.byType(RepaintBoundary))
+            .first;
+        final box = tester.renderObject<RenderBox>(card);
+        final center = box.localToGlobal(box.size.center(Offset.zero));
+        expect(center.dx, closeTo(origin.dx, 0.01), reason: label);
+        expect(center.dy, closeTo(origin.dy, 0.01), reason: label);
+      }
+
+      for (final elapsed in [0, 80, 160, 240]) {
+        await tester.pump(Duration(milliseconds: elapsed));
+        for (final scroll in tester.widgetList<SingleChildScrollView>(
+          scrollAreas,
+        )) {
+          expect(scroll.clipBehavior, Clip.none);
+        }
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpAndSettle();
+      for (final scroll in tester.widgetList<SingleChildScrollView>(
+        scrollAreas,
+      )) {
+        expect(scroll.clipBehavior, Clip.hardEdge);
+      }
+
+      final scrollable = find
+          .descendant(of: scrollAreas.first, matching: find.byType(Scrollable))
+          .first;
+      final position = tester.state<ScrollableState>(scrollable).position;
+      if (position.maxScrollExtent > 0) {
+        await tester.drag(scrollAreas.first, const Offset(0, -100));
+        await tester.pumpAndSettle();
+        expect(position.pixels, greaterThan(0));
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   // Regression coverage for the connected System dashboard: several drives,
   // small landscape screens and larger accessibility text must never overflow.
   for (final size in const [
