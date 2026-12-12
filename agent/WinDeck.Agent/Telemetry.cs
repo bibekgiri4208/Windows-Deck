@@ -32,6 +32,7 @@ internal sealed class TelemetryProvider
 {
     private readonly object _cpuGate = new();
     private readonly GpuProvider _gpu = new();
+    private readonly ShortcutActivity _shortcutActivity = new();
     private ulong _previousIdle;
     private ulong _previousKernel;
     private ulong _previousUser;
@@ -64,6 +65,7 @@ internal sealed class TelemetryProvider
             appGrid = deck?.Active.Layout,
             shortcuts = deck?.Active.Shortcuts?.Select(item => new ShortcutTile(item.Id, item.Name, item.Icon)).ToArray(),
             shortcutIconIds,
+            openShortcutIds = deck is null ? null : _shortcutActivity.OpenShortcutIds(deck),
             activeProfileId = deck?.Active.Id,
             profiles = deck?.Profiles.Select(profile => new DeckProfileSummary(profile.Id, profile.Name)).ToArray(),
         };

@@ -47,6 +47,41 @@ internal static class StartMenuIcon
         return ShellIcon.Extract(path, size);
     }
 
+    public static string? FindExecutable(DeckShortcut shortcut)
+    {
+        var target = shortcut.Target;
+        if (shortcut.Kind == "link")
+            return ReadLink(target)?.Target ?? (Path.IsPathFullyQualified(target) ? target : null);
+        if (target.Equals("Microsoft.Windows.Explorer", StringComparison.OrdinalIgnoreCase))
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        if (Path.IsPathFullyQualified(target)) return target;
+
+        // Some Start app IDs are paths relative to a Windows known folder.
+        var end = target.IndexOf('}');
+        if (end >= 0 && Guid.TryParse(target.AsSpan(0, end + 1), out var folder) &&
+            SHGetKnownFolderPath(in folder, 0, 0, out var location) >= 0)
+        {
+            try
+            {
+                if (Marshal.PtrToStringUni(location) is { } path)
+                    return Path.Combine(path, target[(end + 1)..].TrimStart('\\', '/'));
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(location);
+            }
+        }
+
+        foreach (var link in FindLinks(shortcut.Name))
+        {
+            if (ReadLink(link) is { Target: var path } && File.Exists(path)) return path;
+        }
+        return null;
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderPath(in Guid folder, uint flags, nint token, out nint path);
+
     private static IEnumerable<string> FindLinks(string name)
     {
         var fileName = name + ".lnk";

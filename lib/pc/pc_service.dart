@@ -188,6 +188,7 @@ class PcTelemetry {
     this.appGrid,
     this.shortcuts,
     this.shortcutIconIds,
+    this.openShortcutIds,
     this.profiles = const [],
     this.activeProfileId,
   });
@@ -209,6 +210,7 @@ class PcTelemetry {
   final PcAppGrid? appGrid;
   final List<PcShortcut>? shortcuts;
   final Set<String>? shortcutIconIds;
+  final Set<String>? openShortcutIds;
   final List<PcGridProfile> profiles;
   final String? activeProfileId;
 
@@ -243,6 +245,7 @@ class PcTelemetry {
     final columns = grid['columns'];
     final revision = grid['revision'];
     final iconIds = json['shortcutIconIds'];
+    final openIds = json['openShortcutIds'];
 
     return PcTelemetry(
       machine: json['machine']?.toString() ?? 'Windows PC',
@@ -270,6 +273,9 @@ class PcTelemetry {
       shortcuts: parsePcShortcuts(json['shortcuts']),
       shortcutIconIds: iconIds is List
           ? iconIds.whereType<String>().take(_shortcutIconCacheLimit).toSet()
+          : null,
+      openShortcutIds: openIds is List
+          ? openIds.whereType<String>().toSet()
           : null,
       profiles: _parsePcProfiles(json['profiles']),
       activeProfileId: json['activeProfileId']?.toString(),

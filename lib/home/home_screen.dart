@@ -14,6 +14,7 @@ import 'battery_service.dart';
 import 'pc_panel.dart';
 
 const Color _accentBlue = Color(0xFF2F86FF);
+const Color _openAppGreen = Color(0xFF43DD82);
 const Color _accentBlueDeep = Color(0xFF125DF4);
 
 const double _profileButtonWidth = 44;
@@ -130,7 +131,6 @@ class _HomeScreenState extends State<HomeScreen>
   static const String _gridLayoutKey = 'grid.layout';
   static const String _shortcutsKey = 'grid.shortcuts';
 
-  int _selectedApp = 0;
   int _selectedProfile = 0;
   _GridLayout _gridLayout = _GridLayout.twoByFour;
   bool _receivedPcLayout = false;
@@ -140,6 +140,9 @@ class _HomeScreenState extends State<HomeScreen>
   int _shortcutPage = 0;
   bool _switchingProfile = false;
   PcTelemetry? _profileSwitchSnapshot;
+  // Pending launches have a timer; confirmed launches keep their outline
+  // until the agent reports that their window has closed.
+  final _shortcutHighlights = <String, Timer?>{};
 
   static const List<_DeckApp> _productivityApps = [
     _DeckApp(name: 'Chrome', asset: 'assets/icons/chrome.svg'),
@@ -199,6 +202,7 @@ class _HomeScreenState extends State<HomeScreen>
   void _syncPcDeck() {
     if (_pcPanelOpen && _pcService.isConnected) _closePcPanel();
     final telemetry = _pcService.telemetry;
+    _syncShortcutHighlights(telemetry?.openShortcutIds);
     if (!_pcService.isConnected || telemetry == null) return;
 
     _applyPcGridLayout(telemetry);
@@ -219,7 +223,6 @@ class _HomeScreenState extends State<HomeScreen>
       _shortcutIcons = icons;
       if (deckChanged) {
         _shortcutPage = 0;
-        if (_selectedProfile == _productivityProfile) _selectedApp = 0;
       }
     });
 
@@ -241,6 +244,26 @@ class _HomeScreenState extends State<HomeScreen>
           ]),
         ),
       );
+    }
+  }
+
+  void _syncShortcutHighlights(Set<String>? openIds) {
+    if (!_pcService.isConnected) {
+      for (final timer in _shortcutHighlights.values) {
+        timer?.cancel();
+      }
+      _shortcutHighlights.clear();
+      return;
+    }
+    if (openIds == null) return;
+    _shortcutHighlights.removeWhere(
+      (id, timer) => timer == null && !openIds.contains(id),
+    );
+    for (final id in openIds) {
+      if (_shortcutHighlights[id] case final timer?) {
+        timer.cancel();
+        _shortcutHighlights[id] = null;
+      }
     }
   }
 
@@ -283,6 +306,9 @@ class _HomeScreenState extends State<HomeScreen>
   @override
   void dispose() {
     _pcService.removeListener(_syncPcDeck);
+    for (final timer in _shortcutHighlights.values) {
+      timer?.cancel();
+    }
     _gridEntryController.dispose();
     if (_ownsPcService) {
       _pcService.dispose();
@@ -299,7 +325,6 @@ class _HomeScreenState extends State<HomeScreen>
   void _selectProfile(int index, Offset globalOrigin) {
     setState(() {
       _selectedProfile = index;
-      _selectedApp = 0;
       _shortcutPage = 0;
     });
     _animateDeckFrom(globalOrigin);
@@ -350,8 +375,6 @@ class _HomeScreenState extends State<HomeScreen>
         icon: action.icon,
         label: action.label,
         enabled: _pcService.isConnected,
-        selected: _selectedApp == index,
-        onTap: () => setState(() => _selectedApp = index),
         onRun: () => _pcService.media(action.command),
         onDisabledTap: _openPcPanel,
       );
@@ -361,15 +384,20 @@ class _HomeScreenState extends State<HomeScreen>
     final app = shortcut == null
         ? _productivityApps[index]
         : _DeckApp.shortcut(shortcut, _shortcutIcons[shortcut.id]);
+    final open =
+        shortcut != null &&
+        _pcService.telemetry?.openShortcutIds?.contains(shortcut.id) == true;
+    final highlighted =
+        shortcut != null && _shortcutHighlights.containsKey(shortcut.id);
     return _AppCard(
       app: app,
       width: width,
       height: height,
-      selected: _selectedApp == index,
-      onTap: () {
-        setState(() => _selectedApp = index);
-        if (shortcut != null) unawaited(_launchShortcut(shortcut));
-      },
+      open: open,
+      highlighted: highlighted,
+      onTap: shortcut == null
+          ? null
+          : () => unawaited(_launchShortcut(shortcut)),
     );
   }
 
@@ -389,8 +417,21 @@ class _HomeScreenState extends State<HomeScreen>
       return;
     }
 
-    final launched = await _pcService.launchShortcut(shortcut.id);
+    final id = shortcut.id;
+    final open = _pcService.telemetry?.openShortcutIds?.contains(id) == true;
+    _shortcutHighlights[id]?.cancel();
+    final timeout = open
+        ? null
+        : Timer(const Duration(seconds: 8), () {
+            setState(() => _shortcutHighlights.remove(id));
+          });
+    setState(() => _shortcutHighlights[id] = timeout);
+    final launched = await _pcService.launchShortcut(id);
     if (!mounted || launched) return;
+    if (_shortcutHighlights[id] == timeout) {
+      timeout?.cancel();
+      setState(() => _shortcutHighlights.remove(id));
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(_pcService.error ?? 'Could not open ${shortcut.name}.'),
@@ -1109,11 +1150,7 @@ class _DriveRowState extends State<_DriveRow> {
             curve: Curves.easeOut,
             height: h,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: _deckCardDecoration(
-              selected: false,
-              hovered: _hovered,
-              radius: 16,
-            ),
+            decoration: _deckCardDecoration(hovered: _hovered, radius: 16),
             // Scale the whole row content down instead of letting it overflow
             // when the panel is short or the phone uses larger text.
             child: LayoutBuilder(
@@ -1183,11 +1220,7 @@ class _DriveEmpty extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: _deckCardDecoration(
-        selected: false,
-        hovered: false,
-        radius: 16,
-      ),
+      decoration: _deckCardDecoration(hovered: false, radius: 16),
       padding: const EdgeInsets.all(18),
       child: Center(
         child: Column(
@@ -1905,40 +1938,38 @@ class _BatteryGlyphPainter extends CustomPainter {
 }
 
 BoxDecoration _deckCardDecoration({
-  required bool selected,
   required bool hovered,
-  bool enabled = true,
+  bool highlighted = false,
   double radius = 24,
 }) {
-  final active = selected && enabled;
   return BoxDecoration(
     gradient: LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
-      colors: active
-          ? const [Color(0xFF182944), Color(0xFF10161E)]
+      colors: highlighted
+          ? const [Color(0xFF163328), Color(0xFF111B16)]
           : hovered
           ? const [Color(0xFF22262C), Color(0xFF16181C)]
           : const [Color(0xFF1F2226), Color(0xFF15171A)],
     ),
     borderRadius: BorderRadius.circular(radius),
     border: Border.all(
-      color: active
-          ? const Color(0xFF2F8BFF)
+      color: highlighted
+          ? _openAppGreen
           : hovered
           ? const Color(0xFF3D424B)
           : const Color(0xFF2A2D32),
-      width: active ? 1.6 : 1,
+      width: highlighted ? 1.6 : 1,
     ),
-    boxShadow: active
+    boxShadow: highlighted
         ? [
             BoxShadow(
-              color: _accentBlue.withValues(alpha: 0.32),
+              color: _openAppGreen.withValues(alpha: 0.26),
               blurRadius: 14,
               spreadRadius: 0,
             ),
             BoxShadow(
-              color: _accentBlue.withValues(alpha: 0.1),
+              color: _openAppGreen.withValues(alpha: 0.09),
               blurRadius: 24,
               spreadRadius: 1,
             ),
@@ -1969,8 +2000,6 @@ class _DeckActionCard extends StatefulWidget {
     required this.icon,
     required this.label,
     required this.enabled,
-    required this.selected,
-    required this.onTap,
     required this.onRun,
     required this.onDisabledTap,
   });
@@ -1980,8 +2009,6 @@ class _DeckActionCard extends StatefulWidget {
   final IconData icon;
   final String label;
   final bool enabled;
-  final bool selected;
-  final VoidCallback onTap;
   final VoidCallback onRun;
   final VoidCallback onDisabledTap;
 
@@ -2003,7 +2030,6 @@ class _DeckActionCardState extends State<_DeckActionCard> {
       widget.onDisabledTap();
       return;
     }
-    widget.onTap();
     widget.onRun();
   }
 
@@ -2022,7 +2048,6 @@ class _DeckActionCardState extends State<_DeckActionCard> {
     return Semantics(
       button: true,
       enabled: enabled,
-      selected: widget.selected,
       label: widget.label,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -2051,11 +2076,7 @@ class _DeckActionCardState extends State<_DeckActionCard> {
                 curve: Curves.easeOut,
                 width: widget.width,
                 height: widget.height,
-                decoration: _deckCardDecoration(
-                  selected: widget.selected,
-                  hovered: _hovered,
-                  enabled: enabled,
-                ),
+                decoration: _deckCardDecoration(hovered: _hovered || _pressed),
                 child: MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 1.2,
                   child: compact
@@ -2190,7 +2211,7 @@ class _DeckStatCardState extends State<_DeckStatCard> {
             curve: Curves.easeOut,
             width: widget.width,
             height: widget.height,
-            decoration: _deckCardDecoration(selected: false, hovered: _hovered),
+            decoration: _deckCardDecoration(hovered: _hovered),
             child: MediaQuery.withClampedTextScaling(
               maxScaleFactor: 1.2,
               child: compact
@@ -2526,7 +2547,7 @@ class _DeckGraphCardState extends State<_DeckGraphCard> {
             curve: Curves.easeOut,
             width: w,
             height: h,
-            decoration: _deckCardDecoration(selected: false, hovered: _hovered),
+            decoration: _deckCardDecoration(hovered: _hovered),
             child: MediaQuery.withClampedTextScaling(
               maxScaleFactor: 1.2,
               child: body,
@@ -2761,15 +2782,17 @@ class _AppCard extends StatefulWidget {
     required this.app,
     required this.width,
     required this.height,
-    required this.selected,
+    required this.open,
+    required this.highlighted,
     required this.onTap,
   });
 
   final _DeckApp app;
   final double width;
   final double height;
-  final bool selected;
-  final VoidCallback onTap;
+  final bool open;
+  final bool highlighted;
+  final VoidCallback? onTap;
 
   @override
   State<_AppCard> createState() => _AppCardState();
@@ -2780,7 +2803,7 @@ class _AppCardState extends State<_AppCard> {
 
   @override
   Widget build(BuildContext context) {
-    final selected = widget.selected;
+    final showGreen = widget.open || widget.highlighted;
     final inset = (widget.height * 0.05).clamp(2.0, 8.0);
     final labelGap = (widget.height * 0.025).clamp(1.0, 4.0);
     final indicatorSize = (widget.height * 0.06).clamp(3.0, 6.0);
@@ -2793,8 +2816,12 @@ class _AppCardState extends State<_AppCard> {
 
     return Semantics(
       button: true,
-      selected: selected,
       label: widget.app.name,
+      value: widget.open
+          ? 'Open on PC'
+          : widget.highlighted
+          ? 'Opening on PC'
+          : null,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
@@ -2808,7 +2835,7 @@ class _AppCardState extends State<_AppCard> {
             width: widget.width,
             height: widget.height,
             decoration: _deckCardDecoration(
-              selected: selected,
+              highlighted: widget.highlighted || (_hovered && widget.open),
               hovered: _hovered,
             ),
             child: Padding(
@@ -2848,11 +2875,13 @@ class _AppCardState extends State<_AppCard> {
                       height: indicatorSize,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: selected ? _accentBlue : const Color(0xFF777B81),
-                        boxShadow: selected
+                        color: showGreen
+                            ? _openAppGreen
+                            : const Color(0xFF777B81),
+                        boxShadow: showGreen
                             ? [
                                 BoxShadow(
-                                  color: _accentBlue.withValues(alpha: 0.9),
+                                  color: _openAppGreen.withValues(alpha: 0.8),
                                   blurRadius: 8,
                                   spreadRadius: 1,
                                 ),

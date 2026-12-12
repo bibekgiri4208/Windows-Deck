@@ -46,6 +46,7 @@ class _ShortcutTestService extends PcService {
   final launchedIds = <String>[];
   final selectedProfiles = <String>[];
   final icons = <String, Uint8List>{};
+  bool launchSucceeds = true;
 
   @override
   Uint8List? shortcutIcon(String id) => icons[id];
@@ -53,7 +54,7 @@ class _ShortcutTestService extends PcService {
   @override
   Future<bool> launchShortcut(String id) async {
     launchedIds.add(id);
-    return true;
+    return launchSucceeds;
   }
 
   @override
@@ -573,6 +574,94 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'app highlight follows PC window state and expires after launch',
+    (tester) async {
+      _mockStorage();
+      final service = _ShortcutTestService();
+      addTearDown(service.dispose);
+      await tester.pumpWidget(
+        MaterialApp(home: HomeScreen(pcService: service)),
+      );
+
+      void reportOpen(List<String> ids) {
+        service.debugApplyTelemetry(
+          PcTelemetry.fromJson({
+            'shortcuts': [
+              {'id': 'editor', 'name': 'Editor', 'icon': 'app'},
+              {'id': 'browser', 'name': 'Browser', 'icon': 'app'},
+            ],
+            'openShortcutIds': ids,
+          }),
+        );
+      }
+
+      BoxDecoration decoration(String app, BoxShape shape) {
+        final card = find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == app,
+        );
+        final container = find.descendant(
+          of: card,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is AnimatedContainer &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration! as BoxDecoration).shape == shape,
+          ),
+        );
+        return tester.widget<AnimatedContainer>(container).decoration!
+            as BoxDecoration;
+      }
+
+      const green = Color(0xFF43DD82);
+      const gray = Color(0xFF777B81);
+      Color? dot(String app) => decoration(app, BoxShape.circle).color;
+      Color? outline(String app) =>
+          (decoration(app, BoxShape.rectangle).border as Border?)?.top.color;
+
+      reportOpen(['browser']);
+      await tester.pumpAndSettle();
+      expect(dot('Editor'), gray);
+      expect(dot('Browser'), green);
+      expect(outline('Editor'), isNot(green));
+      expect(outline('Browser'), isNot(green));
+
+      await tester.tap(find.text('Editor'));
+      await tester.pumpAndSettle();
+      expect(service.launchedIds, ['editor']);
+      expect(dot('Editor'), green);
+      expect(outline('Editor'), green);
+
+      reportOpen(['editor', 'browser']);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 9));
+      expect(outline('Editor'), green);
+
+      reportOpen(['browser']);
+      await tester.pumpAndSettle();
+      expect(outline('Editor'), isNot(green));
+      expect(dot('Editor'), gray);
+      expect(dot('Browser'), green);
+
+      await tester.tap(find.text('Editor'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 9));
+      expect(outline('Editor'), isNot(green));
+      expect(dot('Editor'), gray);
+
+      service.launchSucceeds = false;
+      await tester.tap(find.text('Editor'));
+      await tester.pumpAndSettle();
+      expect(dot('Editor'), gray);
+      expect(find.text('Could not open Editor.'), findsOneWidget);
+
+      await service.disconnect();
+      await tester.pumpAndSettle();
+      expect(dot('Browser'), gray);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'grid menu switches named profiles and receives their own grids',
