@@ -109,6 +109,8 @@ internal sealed class AgentContext : ApplicationContext
             null,
             (_, _) => OpenConfigFolder());
 
+        var chromeItem = new ToolStripMenuItem("Chrome tab setup…", null, (_, _) => OpenChromeSetup());
+
         var exitItem = new ToolStripMenuItem(
             "Quit Win Deck Agent",
             null,
@@ -124,6 +126,7 @@ internal sealed class AgentContext : ApplicationContext
             pairItem,
             copyItem,
             configItem,
+            chromeItem,
             new ToolStripSeparator(),
             exitItem,
         ]);
@@ -163,6 +166,23 @@ internal sealed class AgentContext : ApplicationContext
         {
             // Clipboard was locked by another app.
         }
+    }
+
+    private void OpenChromeSetup()
+    {
+        var folder = Path.Combine(AppContext.BaseDirectory, "ChromeExtension");
+        if (!Directory.Exists(folder))
+        {
+            MessageBox.Show("The ChromeExtension folder is missing from the agent installation.", AgentInfo.Name);
+            return;
+        }
+
+        MessageBox.Show(
+            "In Chrome, open chrome://extensions, turn on Developer mode, and choose Load unpacked. " +
+            "Select the ChromeExtension folder that opens next. " +
+            "If you use a custom agent port, set it in the extension’s options.",
+            "Win Deck Chrome tab status", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
     }
 
     private async Task StartServerAsync()

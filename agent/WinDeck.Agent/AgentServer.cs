@@ -45,6 +45,7 @@ internal sealed class AgentServer : IAsyncDisposable
         }));
 
         app.Map("/ws", HandleWebSocketAsync);
+        app.Map("/chrome-tabs", context => _telemetry.ChromeTabs.ConnectAsync(context, _config, _cts.Token));
 
         _app = app;
         await app.StartAsync(_cts.Token);

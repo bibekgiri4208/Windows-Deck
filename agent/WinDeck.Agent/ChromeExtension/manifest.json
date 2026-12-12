@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Win Deck Tab Status",
+  "version": "1.0.0",
+  "description": "Shows which saved Chrome shortcuts are open on your Win Deck.",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArqiCdcCMHHoIJ2ThQZ8o8u0FO8M88ED0l6faRaTbxcBsFAHzwu2cgiX3k8e0afT/inTalE8vjs47psCVFOJ0gioCpeSGEy7Vk3HVvsD8ZYzztgeqBtwJ5EgjReyGzP6fPwwpVXsguIxEImTN4fxavyz3eseBOZaqnMXQhyPYEI/I/4Cy41qJkHiN0w9QjCnsdicY/AU2Ipyk4x/5H0e/Q0O0CfTkKr6Tvlp0tzXQJ20HtYaAfO9K4AIZbWjTdkmmJ+uRuFAax6OhQ34E+IPjC0kIuC7PSJzz3qEKwHG7/XcvJRdQOmVDGcL16RzxxkiY/tz8t8yLLapZx/bDwkRybQIDAQAB",
+  "permissions": ["tabs", "alarms", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "options_page": "options.html"
+}

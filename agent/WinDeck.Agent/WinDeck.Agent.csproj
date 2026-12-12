@@ -21,6 +21,7 @@
          the URL ACL / elevation headaches of HttpListener. -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <EmbeddedResource Include="Icons/*.png" LogicalName="WinDeck.Icons.%(Filename)%(Extension)" />
+    <None Update="ChromeExtension/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

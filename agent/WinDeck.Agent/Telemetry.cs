@@ -37,6 +37,7 @@ internal sealed class TelemetryProvider
     private ulong _previousKernel;
     private ulong _previousUser;
     private bool _hasCpuSample;
+    public ChromeTabActivity ChromeTabs { get; } = new();
 
     public object Snapshot(DeckState? deck = null, string[]? shortcutIconIds = null)
     {
@@ -65,7 +66,8 @@ internal sealed class TelemetryProvider
             appGrid = deck?.Active.Layout,
             shortcuts = deck?.Active.Shortcuts?.Select(item => new ShortcutTile(item.Id, item.Name, item.Icon)).ToArray(),
             shortcutIconIds,
-            openShortcutIds = deck is null ? null : _shortcutActivity.OpenShortcutIds(deck),
+            openShortcutIds = deck is null ? null : _shortcutActivity.OpenShortcutIds(deck)
+                .Concat(ChromeTabs.OpenShortcutIds).Distinct().ToArray(),
             activeProfileId = deck?.Active.Id,
             profiles = deck?.Profiles.Select(profile => new DeckProfileSummary(profile.Id, profile.Name)).ToArray(),
         };

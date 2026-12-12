@@ -26,7 +26,7 @@ Requires the .NET 10 SDK (or newer).
 dotnet run --project agent/WinDeck.Agent
 ```
 
-Or build a single executable:
+Or publish the agent:
 
 ```bash
 dotnet publish agent/WinDeck.Agent -c Release -r win-x64 --self-contained false
@@ -51,6 +51,18 @@ pairing token is stored on the phone, so later sessions reconnect with one tap.
 Both devices must be on the same Wi-Fi/LAN. The
 WebSocket is plain `ws://` on the local network; do not expose the port to the
 internet.
+
+### Chrome tab status
+
+To keep a Chrome preset's dot green while its page is open, choose **Chrome tab
+setup…** from the Windows agent tray menu. In Chrome, open `chrome://extensions`,
+enable **Developer mode**, then choose **Load unpacked** and select the
+`ChromeExtension` folder opened by the agent. Repeat for each Chrome profile you
+want to track. If the agent uses a custom port, set it in the extension's options.
+
+Built-in presets match any open tab on their site; custom links match the saved
+page and query. Background tabs count. The extension sends only matching
+shortcut IDs to the agent over the PC's loopback connection.
 
 ## What the agent exposes
 

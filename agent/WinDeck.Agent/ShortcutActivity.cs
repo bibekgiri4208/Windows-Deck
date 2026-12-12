@@ -4,6 +4,10 @@ namespace WinDeck.Agent;
 
 internal sealed class ShortcutActivity
 {
+    private static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi",
+    };
     private readonly object _gate = new();
     private Dictionary<DeckShortcut, string?> _executables = [];
 
@@ -24,8 +28,10 @@ internal sealed class ShortcutActivity
             executables = _executables;
         }
 
-        var sharedPaths = executables.Values.OfType<string>().GroupBy(path => path, StringComparer.OrdinalIgnoreCase)
-            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var sharedPaths = executables.Where(entry => entry.Value is not null)
+            .GroupBy(entry => entry.Value!, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Select(entry => entry.Key.Name).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any())
+            .Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var windows = OpenAppWindows.Read();
         return apps.Where(app =>
             {
@@ -52,24 +58,43 @@ internal sealed class ShortcutActivity
     {
         const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
         if (app.Kind == "windows" && string.Equals(window.AppId, app.Target, comparison)) return true;
-        if (window.Path is null || executable is null) return false;
+        if (window.ProcessName is not { } process) return false;
 
-        var process = Path.GetFileName(window.Path);
-        var target = Path.GetFileName(executable);
+        var target = Path.GetFileNameWithoutExtension(executable);
         // Game shortcuts can point to a common launcher that keeps running
         // after the game closes. Match the actual game in these cases.
-        if (target.Equals("RiotClientServices.exe", comparison) && app.Name.Equals("VALORANT", comparison))
-            return process.Equals("VALORANT-Win64-Shipping.exe", comparison);
-        if (app.Name.Equals("Genshin Impact", comparison) && target.Equals("launcher.exe", comparison))
-            return process.Equals("GenshinImpact.exe", comparison) || process.Equals("YuanShen.exe", comparison);
+        if (app.Name.Equals("VALORANT", comparison))
+            return process.Equals("VALORANT-Win64-Shipping", comparison);
+        if (app.Name.Equals("Genshin Impact", comparison))
+            return process.Equals("GenshinImpact", comparison) || process.Equals("YuanShen", comparison);
 
-        if (sharedPath && !window.Title.Contains(app.Name, comparison)) return false;
-        if (string.Equals(window.Path, executable, comparison)) return true;
+        if (process.Equals("explorer", comparison) && (window.ClassName is not ("CabinetWClass" or "ExploreWClass")))
+            return false;
 
-        // Desktop launchers such as Discord delegate to a versioned .exe
-        // under their install directory.
-        return process.Equals(target, comparison) &&
+        var title = window.Title.Trim();
+        if (sharedPath && !title.Contains(app.Name, comparison)) return false;
+        if (window.Path is not null && string.Equals(window.Path, executable, comparison)) return true;
+
+        // A launcher may delegate to a game binary or a different GUI
+        // process. Prefer the installation path when Windows can report it.
+        var sameInstall = window.Path is not null &&
             Path.GetDirectoryName(executable) is { } directory &&
             window.Path.StartsWith(Path.TrimEndingDirectorySeparator(directory) + Path.DirectorySeparatorChar, comparison);
+        if (sameInstall && (process.Equals(target, comparison) ||
+            (target!.Contains("launcher", comparison) && process.EndsWith("-Shipping", comparison))))
+            return true;
+
+        // Elevated/protected games sometimes deny access to their image
+        // path. A matching executable name or exact app caption can identify
+        // the window without treating a browser tab as a desktop app.
+        if (window.Path is null && process.Equals(target, comparison) &&
+            (!process.Equals("launcher", comparison) || title.Equals(app.Name, comparison)))
+            return true;
+        if (Browsers.Contains(process)) return false;
+        return title.Equals(app.Name, comparison) &&
+            (sameInstall || window.ClassName is "UnrealWindow" or "UnityWndClass" or "SDL_app" ||
+                NormalizeName(process).StartsWith(NormalizeName(app.Name), comparison));
     }
+
+    private static string NormalizeName(string name) => string.Concat(name.Where(char.IsLetterOrDigit));
 }
