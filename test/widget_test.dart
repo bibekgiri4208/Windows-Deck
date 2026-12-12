@@ -714,26 +714,6 @@ void main() {
     },
   );
 
-  testWidgets('top bar shows the battery status', (tester) async {
-    const channel = MethodChannel('win_deck/battery');
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'getBatteryStatus') {
-            return {'level': 87, 'charging': false, 'plugged': false};
-          }
-          return null;
-        });
-    addTearDown(
-      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null),
-    );
-
-    await tester.pumpWidget(const WinDeckApp());
-    await tester.pumpAndSettle();
-
-    expect(find.text('87%'), findsOneWidget);
-  });
-
   testWidgets('PC panel fits above the keyboard on a small phone', (
     tester,
   ) async {

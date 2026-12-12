@@ -10,7 +10,6 @@ import 'package:material_ui/material_ui.dart';
 import '../pc/pc_formats.dart';
 import '../pc/pc_service.dart';
 import '../pc/pc_store.dart';
-import 'battery_service.dart';
 import 'pc_panel.dart';
 
 const Color _accentBlue = Color(0xFF2F86FF);
@@ -692,7 +691,6 @@ class _HomeScreenState extends State<HomeScreen>
                                 selectedIndex: _selectedProfile,
                                 onSelected: _selectProfile,
                                 onPcProfileSelected: _selectPcProfile,
-                                showBattery: gridWidth >= 380,
                                 compact: gridWidth < 350,
                                 pcService: _pcService,
                                 onPcTap: _openPcPanel,
@@ -1332,7 +1330,6 @@ class _ProfileBar extends StatelessWidget {
     required this.selectedIndex,
     required this.onSelected,
     required this.onPcProfileSelected,
-    required this.showBattery,
     required this.compact,
     required this.pcService,
     required this.onPcTap,
@@ -1341,7 +1338,6 @@ class _ProfileBar extends StatelessWidget {
   final int selectedIndex;
   final _ProfileSelected onSelected;
   final void Function(PcGridProfile, Offset) onPcProfileSelected;
-  final bool showBattery;
   final bool compact;
   final PcService pcService;
   final VoidCallback onPcTap;
@@ -1406,24 +1402,12 @@ class _ProfileBar extends StatelessWidget {
           AnimatedBuilder(
             animation: pcService,
             builder: (context, _) {
-              return Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (showBattery) ...[
-                    MediaQuery.withClampedTextScaling(
-                      maxScaleFactor: 1.25,
-                      child: const _BatteryPill(),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  _PcConnectButton(
-                    state: pcService.state,
-                    compact: compact,
-                    pcName: pcService.device?.name,
-                    onTap: onPcTap,
-                    onDisconnect: pcService.disconnect,
-                  ),
-                ],
+              return _PcConnectButton(
+                state: pcService.state,
+                compact: compact,
+                pcName: pcService.device?.name,
+                onTap: onPcTap,
+                onDisconnect: pcService.disconnect,
               );
             },
           ),
@@ -1737,203 +1721,6 @@ class _PcConnectButton extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _BatteryPill extends StatefulWidget {
-  const _BatteryPill();
-
-  @override
-  State<_BatteryPill> createState() => _BatteryPillState();
-}
-
-class _BatteryPillState extends State<_BatteryPill> {
-  static const _refreshInterval = Duration(seconds: 20);
-
-  BatteryStatus? _status;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _refresh();
-    _timer = Timer.periodic(_refreshInterval, (_) => _refresh());
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _refresh() async {
-    final status = await BatteryService.instance.read();
-    if (!mounted) return;
-    setState(() => _status = status);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final status = _status;
-    if (status == null) return const SizedBox.shrink();
-
-    final color = status.charging
-        ? const Color(0xFF43DD82)
-        : _batteryColor(status.level);
-
-    return Semantics(
-      label:
-          'Battery ${status.level} percent'
-          '${status.charging ? ', charging' : ''}',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-        decoration: BoxDecoration(
-          color: const Color(0xFF141619),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFF292C31)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.35),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _BatteryGlyph(
-              level: status.level,
-              color: color,
-              charging: status.charging,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '${status.level}%',
-              style: const TextStyle(
-                color: Color(0xFFF0F1F3),
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.1,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-Color _batteryColor(int level) {
-  if (level <= 20) return const Color(0xFFFF5C5C);
-  if (level <= 50) return const Color(0xFFFFC24B);
-  return const Color(0xFF43DD82);
-}
-
-class _BatteryGlyph extends StatelessWidget {
-  const _BatteryGlyph({
-    required this.level,
-    required this.color,
-    required this.charging,
-  });
-
-  final int level;
-  final Color color;
-  final bool charging;
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      size: const Size(26, 14),
-      painter: _BatteryGlyphPainter(
-        level: level,
-        color: color,
-        charging: charging,
-      ),
-    );
-  }
-}
-
-class _BatteryGlyphPainter extends CustomPainter {
-  const _BatteryGlyphPainter({
-    required this.level,
-    required this.color,
-    required this.charging,
-  });
-
-  final int level;
-  final Color color;
-  final bool charging;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bodyRect = Rect.fromLTWH(
-      0.8,
-      0.8,
-      size.width - 4.1,
-      size.height - 1.6,
-    );
-    final body = RRect.fromRectAndRadius(bodyRect, const Radius.circular(3.4));
-
-    final outline = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5
-      ..color = Colors.white.withValues(alpha: 0.55);
-    canvas.drawRRect(body, outline);
-
-    // Terminal nub on the right side.
-    final nub = RRect.fromRectAndRadius(
-      Rect.fromLTWH(
-        size.width - 2.6,
-        size.height * 0.32,
-        2.6,
-        size.height * 0.36,
-      ),
-      const Radius.circular(1.2),
-    );
-    canvas.drawRRect(
-      nub,
-      Paint()..color = Colors.white.withValues(alpha: 0.55),
-    );
-
-    // Proportional charge fill.
-    final fraction = (level.clamp(0, 100)) / 100;
-    if (fraction > 0) {
-      final inner = bodyRect.deflate(2.4);
-      final fillWidth = (inner.width * fraction).clamp(1.5, inner.width);
-      final fill = RRect.fromRectAndRadius(
-        Rect.fromLTWH(inner.left, inner.top, fillWidth, inner.height),
-        const Radius.circular(1.6),
-      );
-      canvas.drawRRect(fill, Paint()..color = color);
-    }
-
-    if (charging) {
-      final cx = size.width / 2;
-      final cy = size.height / 2;
-      final bolt = Path()
-        ..moveTo(cx + 1.6, cy - 6)
-        ..lineTo(cx - 4.2, cy + 0.6)
-        ..lineTo(cx - 0.6, cy + 0.6)
-        ..lineTo(cx - 1.8, cy + 6)
-        ..lineTo(cx + 4.2, cy - 1)
-        ..lineTo(cx + 0.6, cy - 1)
-        ..close();
-      canvas.drawPath(
-        bolt,
-        Paint()
-          ..color = Colors.white
-          ..style = PaintingStyle.fill,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _BatteryGlyphPainter oldDelegate) {
-    return oldDelegate.level != level ||
-        oldDelegate.color != color ||
-        oldDelegate.charging != charging;
   }
 }
 

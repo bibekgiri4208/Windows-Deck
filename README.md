@@ -112,4 +112,4 @@ existing `win_deck/storage` platform channel (no plugin dependency).
 | `lib/home/` | Landscape dashboard, profile bar, app grid, media/telemetry tiles, PC connection panel |
 | `lib/pc/` | Discovery, WebSocket client, telemetry models, token storage |
 | `agent/WinDeck.Agent/` | C# tray agent: Kestrel WebSocket server, Win32 actions, WMI-free telemetry |
-| `android/` | Landscape lock, keep-screen-on, battery and storage channels |
+| `android/` | Landscape lock, keep-screen-on, storage channel |
