@@ -61,6 +61,12 @@ internal static partial class ShortcutIcons
         {
             if (kind is "windows" or "link")
             {
+                // AULA's driver only ships soft raster artwork. The bundled
+                // substitute is the high-resolution mark from aulagear.com.
+                if (source.EndsWith(@"\AULA\F75\OemDrv.exe", StringComparison.OrdinalIgnoreCase) &&
+                    ReadBundledIcon("aula-f75") is { } aulaIcon)
+                    return aulaIcon;
+
                 using var image = kind == "windows"
                     ? StartMenuIcon.ExtractApp(name, source, IconSize)
                     : StartMenuIcon.ExtractLink(source, IconSize);
@@ -68,16 +74,8 @@ internal static partial class ShortcutIcons
                     return Encode(image, artwork: artwork);
             }
 
-            if (icon is not ("app" or "website"))
-            {
-                using var asset = typeof(ShortcutIcons).Assembly.GetManifestResourceStream($"WinDeck.Icons.{icon}.png");
-                if (asset is not null)
-                {
-                    using var copy = new MemoryStream();
-                    asset.CopyTo(copy);
-                    return copy.ToArray();
-                }
-            }
+            if (icon is not ("app" or "website") && ReadBundledIcon(icon) is { } artworkAsset)
+                return artworkAsset;
 
             if (origin is not null) return await WebsiteIconAsync(origin).ConfigureAwait(false);
         }
@@ -87,6 +85,15 @@ internal static partial class ShortcutIcons
             // No icon available: callers retain their local fallback glyph.
         }
         return null;
+    }
+
+    private static byte[]? ReadBundledIcon(string icon)
+    {
+        using var asset = typeof(ShortcutIcons).Assembly.GetManifestResourceStream($"WinDeck.Icons.{icon}.png");
+        if (asset is null) return null;
+        using var copy = new MemoryStream();
+        asset.CopyTo(copy);
+        return copy.ToArray();
     }
 
     private static async Task<byte[]?> WebsiteIconAsync(Uri origin)

@@ -11,6 +11,58 @@ internal static class ShellIcon
     {
         if (!Path.IsPathFullyQualified(path) || !File.Exists(path)) return null;
 
+        var isIconFile = index == 0 && path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase);
+        var nativeFrame = isIconFile ? IconFile.ReadFrame(path, size) : null;
+        // Preserve genuine large frames. Windows can silently substitute a
+        // smaller frame even when the full canvas comes back at 256 pixels.
+        if (nativeFrame is not null && Math.Max(nativeFrame.Width, nativeFrame.Height) >= size)
+            return nativeFrame;
+
+        var best = nativeFrame ?? ExtractResourceFrame(path, index, size);
+        if (best is null || size <= 96) return best;
+
+        try
+        {
+            var original = IconDetail.Sample(best);
+            var bestDetail = IconDetail.Measure(original);
+            // Keep the large frame unless a smaller version of the same
+            // artwork has substantially sharper edges.
+            foreach (var frameSize in new[] { 128, 96, 64 })
+            {
+                if (frameSize >= size) continue;
+                var candidate = ExtractResourceFrame(path, index, frameSize);
+                if (candidate is null) continue;
+                try
+                {
+                    var sample = IconDetail.Sample(candidate);
+                    var detail = IconDetail.Measure(sample);
+                    if (detail <= bestDetail * 1.5 || !IconDetail.SameArtwork(original, sample)) continue;
+                    best.Dispose();
+                    best = candidate;
+                    bestDetail = detail;
+                    candidate = null;
+                }
+                finally
+                {
+                    candidate?.Dispose();
+                }
+            }
+        }
+        catch (Exception error) when (error is ArgumentException or ExternalException)
+        {
+            // A failed comparison should not discard the available icon.
+        }
+        return best;
+    }
+
+    private static Bitmap? ExtractResourceFrame(string path, int index, int size)
+    {
+        // Keep the dimensions of the original bitmap when an ICO has no
+        // frame at the requested size. The deck can scale it directly.
+        if (index == 0 && path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) &&
+            IconFile.ReadFrame(path, size) is { } iconBitmap)
+            return iconBitmap;
+
         var result = SHDefExtractIcon(path, index, 0, out var handle, 0, (uint)size);
         if (handle == 0) return null;
         try

@@ -759,6 +759,26 @@ void main() {
       );
       final iconBounds = tester.getRect(icon);
       expect(iconBounds.bottom, lessThan(tester.getTopLeft(lastSlot).dy));
+      final indicator = find.descendant(
+        of: epicTile,
+        matching: find.byWidgetPredicate(
+          (widget) => switch (widget) {
+            AnimatedContainer(
+              decoration: BoxDecoration(shape: BoxShape.circle),
+            ) =>
+              true,
+            _ => false,
+          },
+        ),
+      );
+      expect(
+        tester.getCenter(indicator).dx,
+        closeTo(tester.getCenter(epicTile).dx, 0.01),
+      );
+      expect(
+        tester.getTopLeft(indicator).dy,
+        greaterThan(tester.getBottomLeft(lastSlot).dy),
+      );
       if (size == const Size(844, 390)) {
         expect(
           iconBounds.height / tester.getSize(epicTile).height,

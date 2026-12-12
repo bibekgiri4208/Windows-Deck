@@ -380,16 +380,13 @@ internal sealed class GridPreview : Control
                 selected ? Color.FromArgb(16, 22, 30) : TileBottom, 75f);
             DeckPaint.PaintShape(graphics, bounds, fill, radius, border);
             var inset = Math.Max(1, face.Height / 20);
-            var gap = Math.Max(1, face.Height / 28);
+            var gap = Math.Max(1, face.Height / 40);
             var labelHeight = Scale(phone, 13);
-            var dotSize = Math.Max(1, face.Height * 3 / 40);
-            var maxLabelWidth = Math.Max(1, face.Width - 2 * inset - dotSize - gap);
-            var measuredWidth = TextRenderer.MeasureText(graphics, shortcut.Name, labelFont, Size.Empty,
-                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
-            var labelWidth = Math.Min(maxLabelWidth, measuredWidth);
-            var captionLeft = face.Left + (face.Width - labelWidth - dotSize - gap) / 2;
-            var label = new Rectangle(captionLeft + dotSize + gap, face.Bottom - inset - labelHeight,
-                labelWidth, labelHeight);
+            var dotSize = Math.Max(1, (int)Math.Round(face.Height * 0.06));
+            var bottomInset = Math.Max(1, face.Height / 44);
+            var dotTop = face.Bottom - bottomInset - dotSize;
+            var label = new Rectangle(face.Left + inset, dotTop - gap - labelHeight,
+                Math.Max(1, face.Width - 2 * inset), labelHeight);
             var iconAreaHeight = label.Top - gap - (face.Top + inset);
             var iconSize = (int)Math.Round(Math.Min(iconAreaHeight, face.Width - 2 * inset) * 0.85);
             if (iconSize >= 5)
@@ -400,7 +397,7 @@ internal sealed class GridPreview : Control
             }
             DrawText(graphics, shortcut.Name, labelFont, label, AgentTheme.TextPrimary);
             using var dot = new SolidBrush(selected ? SelectedBorder : Color.FromArgb(116, 120, 129));
-            graphics.FillEllipse(dot, captionLeft, label.Top + (label.Height - dotSize) / 2, dotSize, dotSize);
+            graphics.FillEllipse(dot, face.Left + (face.Width - dotSize) / 2, dotTop, dotSize, dotSize);
         }
     }
 

@@ -2782,8 +2782,10 @@ class _AppCardState extends State<_AppCard> {
   Widget build(BuildContext context) {
     final selected = widget.selected;
     final inset = (widget.height * 0.05).clamp(2.0, 8.0);
-    final labelGap = (widget.height * 0.035).clamp(2.0, 5.0);
-    final indicatorSize = (widget.height * 0.075).clamp(3.0, 6.0);
+    final labelGap = (widget.height * 0.025).clamp(1.0, 4.0);
+    final indicatorSize = (widget.height * 0.06).clamp(3.0, 6.0);
+    final indicatorGap = (widget.height * 0.015).clamp(1.0, 2.0);
+    final bottomInset = (widget.height * 0.023).clamp(1.5, 4.0);
     final labelSize = (math.min(widget.width, widget.height) * 0.12).clamp(
       9.0,
       18.0,
@@ -2810,7 +2812,7 @@ class _AppCardState extends State<_AppCard> {
               hovered: _hovered,
             ),
             child: Padding(
-              padding: EdgeInsets.all(inset),
+              padding: EdgeInsets.fromLTRB(inset, inset, inset, bottomInset),
               child: MediaQuery.withClampedTextScaling(
                 maxScaleFactor: 1.25,
                 child: Column(
@@ -2826,45 +2828,37 @@ class _AppCardState extends State<_AppCard> {
                       ),
                     ),
                     SizedBox(height: labelGap),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          width: indicatorSize,
-                          height: indicatorSize,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: selected
-                                ? _accentBlue
-                                : const Color(0xFF777B81),
-                            boxShadow: selected
-                                ? [
-                                    BoxShadow(
-                                      color: _accentBlue.withValues(alpha: 0.9),
-                                      blurRadius: 8,
-                                      spreadRadius: 1,
-                                    ),
-                                  ]
-                                : null,
-                          ),
-                        ),
-                        SizedBox(width: labelGap),
-                        Flexible(
-                          child: Text(
-                            widget.app.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: const Color(0xFFF5F5F6),
-                              fontSize: labelSize,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: -0.15,
-                              height: 1.1,
-                            ),
-                          ),
-                        ),
-                      ],
+                    Text(
+                      widget.app.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: const Color(0xFFF5F5F6),
+                        fontSize: labelSize,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: -0.15,
+                        height: 1.1,
+                      ),
+                    ),
+                    SizedBox(height: indicatorGap),
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      width: indicatorSize,
+                      height: indicatorSize,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: selected ? _accentBlue : const Color(0xFF777B81),
+                        boxShadow: selected
+                            ? [
+                                BoxShadow(
+                                  color: _accentBlue.withValues(alpha: 0.9),
+                                  blurRadius: 8,
+                                  spreadRadius: 1,
+                                ),
+                              ]
+                            : null,
+                      ),
                     ),
                   ],
                 ),
