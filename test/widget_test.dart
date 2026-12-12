@@ -7,6 +7,9 @@ import 'package:win_deck/home/home_screen.dart';
 import 'package:win_deck/main.dart';
 import 'package:win_deck/pc/pc_service.dart';
 
+const _testShortcutPng =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNkYPj/HwADBwIA73jVcQAAAABJRU5ErkJggg==';
+
 Map<String, String> _mockStorage() {
   const channel = MethodChannel('win_deck/storage');
   final messenger =
@@ -240,11 +243,16 @@ void main() {
     await tester.pumpWidget(const WinDeckApp());
     await tester.pumpAndSettle();
 
-    final chrome = tester.getCenter(find.text('Chrome'));
-    final github = tester.getCenter(find.text('GitHub'));
-    final vsCode = tester.getCenter(find.text('VS Code'));
-    final chatGpt = tester.getCenter(find.text('ChatGPT'));
-    final gemini = tester.getCenter(find.text('Gemini'));
+    Offset tileCenter(String name) => tester.getCenter(
+      find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == name,
+      ),
+    );
+    final chrome = tileCenter('Chrome');
+    final github = tileCenter('GitHub');
+    final vsCode = tileCenter('VS Code');
+    final chatGpt = tileCenter('ChatGPT');
+    final gemini = tileCenter('Gemini');
 
     expect(github.dy, closeTo(chrome.dy, 0.5));
     expect(vsCode.dy, closeTo(chrome.dy, 0.5));
@@ -401,9 +409,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('YouTube'), findsNothing);
 
-    service.icons['app-8'] = base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNkYPj/HwADBwIA73jVcQAAAABJRU5ErkJggg==',
-    );
+    service.icons['app-8'] = base64Decode(_testShortcutPng);
     final customIcon = find.byWidgetPredicate(
       (widget) => widget is Image && widget.image is MemoryImage,
     );
@@ -411,6 +417,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('YouTube'), findsNothing);
     expect(customIcon, findsOneWidget);
+    final tile = find.ancestor(
+      of: customIcon,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics && widget.properties.label == 'Windows App 8',
+      ),
+    );
+    final iconRect = tester.getRect(customIcon);
+    expect(
+      iconRect.height / tester.getSize(tile).height,
+      inInclusiveRange(0.54, 0.67),
+    );
+    expect(
+      iconRect.bottom,
+      lessThan(tester.getTopLeft(find.text('Windows App 8')).dy),
+    );
     expect(
       values['grid.shortcuts'],
       contains(base64Encode(service.icons['app-8']!)),
@@ -597,7 +619,8 @@ void main() {
       addTearDown(tester.view.resetPadding);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-      final service = PcService();
+      final service = _ShortcutTestService()
+        ..icons['epic'] = base64Decode(_testShortcutPng);
       addTearDown(service.dispose);
       await tester.pumpWidget(
         MaterialApp(home: HomeScreen(pcService: service)),
@@ -610,17 +633,37 @@ void main() {
             {'id': 'daily', 'name': 'Daily'},
           ],
           'shortcuts': [
-            for (var slot = 1; slot <= 15; slot++)
+            for (var slot = 1; slot < 15; slot++)
               {'id': '$slot', 'name': 'Shortcut $slot', 'icon': 'app'},
+            {'id': 'epic', 'name': 'Epic Games Launcher', 'icon': 'app'},
           ],
         }),
       );
       await tester.pumpAndSettle();
 
-      final lastSlot = find.text('Shortcut 15');
+      final lastSlot = find.text('Epic Games Launcher');
       await tester.ensureVisible(lastSlot);
       await tester.pumpAndSettle();
       expect(lastSlot.hitTestable(), findsOneWidget);
+      final epicTile = find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == 'Epic Games Launcher',
+      );
+      final icon = find.descendant(
+        of: epicTile,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Image && widget.image is MemoryImage,
+        ),
+      );
+      final iconBounds = tester.getRect(icon);
+      expect(iconBounds.bottom, lessThan(tester.getTopLeft(lastSlot).dy));
+      if (size == const Size(844, 390)) {
+        expect(
+          iconBounds.height / tester.getSize(epicTile).height,
+          inInclusiveRange(0.54, 0.67),
+        );
+      }
 
       await tester.tap(find.byTooltip('App grid presets'));
       await tester.pumpAndSettle();

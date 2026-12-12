@@ -14,7 +14,7 @@ internal static partial class ShortcutIcons
     public const int IconSize = 256;
     private const int LegacyIconSize = 64;
     private const int DownloadLimit = 256 * 1024;
-    private static readonly ConcurrentDictionary<(string Kind, string Source, string Icon), Lazy<Task<byte[]?>>> Cache = new();
+    private static readonly ConcurrentDictionary<(string Kind, string Source, string Icon, string Name), Lazy<Task<byte[]?>>> Cache = new();
     private static readonly ConcurrentDictionary<Task<byte[]?>, Lazy<Task<byte[]?>>> LegacyCache = new();
     private static readonly HttpClient Websites = new(new HttpClientHandler
     {
@@ -29,9 +29,9 @@ internal static partial class ShortcutIcons
         var source = shortcut.Kind == "chrome-link" && Uri.TryCreate(shortcut.Target, UriKind.Absolute, out var url)
             ? url.GetLeftPart(UriPartial.Authority) + "/"
             : shortcut.Target;
-        var key = (shortcut.Kind, source, shortcut.Icon);
+        var key = (shortcut.Kind, source, shortcut.Icon, shortcut.Kind == "windows" ? shortcut.Name : "");
         return Cache.GetOrAdd(key, item =>
-            new Lazy<Task<byte[]?>>(() => Task.Run(() => LoadAsync(item.Kind, item.Source, item.Icon)))).Value;
+            new Lazy<Task<byte[]?>>(() => Task.Run(() => LoadAsync(item.Kind, item.Source, item.Icon, item.Name)))).Value;
     }
 
     public static Task<byte[]?> GetLegacyAsync(DeckShortcut shortcut)
@@ -47,7 +47,7 @@ internal static partial class ShortcutIcons
         return Math.Max(image.Width, image.Height) <= LegacyIconSize ? png : Encode(image, LegacyIconSize);
     }
 
-    private static async Task<byte[]?> LoadAsync(string kind, string source, string icon)
+    private static async Task<byte[]?> LoadAsync(string kind, string source, string icon, string name)
     {
         Uri? origin = null;
         if (kind == "chrome-link" && Uri.TryCreate(source, UriKind.Absolute, out var site) &&
@@ -61,8 +61,11 @@ internal static partial class ShortcutIcons
         {
             if (kind is "windows" or "link")
             {
-                using var image = ShellIcon.Extract(kind == "windows" ? $@"shell:AppsFolder\{source}" : source, IconSize);
-                if (image is not null) return Encode(image);
+                using var image = kind == "windows"
+                    ? StartMenuIcon.ExtractApp(name, source, IconSize)
+                    : StartMenuIcon.ExtractLink(source, IconSize);
+                if (image is not null && FindArtworkBounds(image) is { } artwork)
+                    return Encode(image, artwork: artwork);
             }
 
             if (icon is not ("app" or "website"))
@@ -201,21 +204,62 @@ internal static partial class ShortcutIcons
         }
     }
 
-    private static byte[] Encode(Image image, int maximumSize = IconSize)
+    private static Rectangle? FindArtworkBounds(Bitmap bitmap)
     {
-        var size = Math.Min(maximumSize, Math.Max(image.Width, image.Height));
+        var canvas = new Rectangle(Point.Empty, bitmap.Size);
+        var pixels = bitmap.LockBits(canvas, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var left = canvas.Width;
+            var top = canvas.Height;
+            var right = -1;
+            var bottom = -1;
+            var row = new byte[canvas.Width * 4];
+            for (var y = 0; y < canvas.Height; y++)
+            {
+                Marshal.Copy(pixels.Scan0 + y * pixels.Stride, row, 0, row.Length);
+                for (var x = 0; x < canvas.Width; x++)
+                {
+                    if (row[x * 4 + 3] == 0) continue;
+                    left = Math.Min(left, x);
+                    right = Math.Max(right, x);
+                    top = Math.Min(top, y);
+                    bottom = y;
+                }
+            }
+
+            // Keep the anti-aliased edges; only crop fully transparent pixels.
+            return right < 0 ? null : Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
+        }
+        finally
+        {
+            bitmap.UnlockBits(pixels);
+        }
+    }
+
+    private static byte[] Encode(Image image, int maximumSize = IconSize, Rectangle? artwork = null)
+    {
+        var canvasSize = Math.Max(image.Width, image.Height);
+        var size = Math.Min(maximumSize, canvasSize);
+        var source = artwork ?? new Rectangle(Point.Empty, image.Size);
+        var sourceSize = Math.Max(source.Width, source.Height);
+        // Bring padded images close to the edge without shrinking artwork
+        // that already fills the original canvas.
+        var fill = artwork.HasValue
+            ? Math.Min(canvasSize, Math.Max(sourceSize, (int)Math.Round(canvasSize * 0.96)))
+            : canvasSize;
         using var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
         using (var graphics = Graphics.FromImage(bitmap))
         {
-            var scale = (double)size / Math.Max(image.Width, image.Height);
-            var width = Math.Max(1, (int)Math.Round(image.Width * scale));
-            var height = Math.Max(1, (int)Math.Round(image.Height * scale));
+            var scale = (double)size * fill / (canvasSize * sourceSize);
+            var width = Math.Max(1, (int)Math.Round(source.Width * scale));
+            var height = Math.Max(1, (int)Math.Round(source.Height * scale));
             graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
             graphics.PixelOffsetMode = PixelOffsetMode.Half;
             using var edges = new ImageAttributes();
             edges.SetWrapMode(WrapMode.TileFlipXY);
             var bounds = new Rectangle((size - width) / 2, (size - height) / 2, width, height);
-            graphics.DrawImage(image, bounds, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, edges);
+            graphics.DrawImage(image, bounds, source.X, source.Y, source.Width, source.Height, GraphicsUnit.Pixel, edges);
         }
         using var output = new MemoryStream();
         bitmap.Save(output, ImageFormat.Png);

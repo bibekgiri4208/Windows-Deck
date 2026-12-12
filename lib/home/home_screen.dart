@@ -2781,10 +2781,9 @@ class _AppCardState extends State<_AppCard> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selected;
-    final iconSize = math.min(
-      widget.width * 0.65,
-      (widget.height * 0.44).clamp(18.0, 88.0),
-    );
+    final inset = (widget.height * 0.05).clamp(2.0, 8.0);
+    final labelGap = (widget.height * 0.035).clamp(2.0, 5.0);
+    final indicatorSize = (widget.height * 0.075).clamp(3.0, 6.0);
     final labelSize = (math.min(widget.width, widget.height) * 0.12).clamp(
       9.0,
       18.0,
@@ -2810,62 +2809,66 @@ class _AppCardState extends State<_AppCard> {
               selected: selected,
               hovered: _hovered,
             ),
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  bottom: widget.height < 72 ? 8 : 0,
-                  child: MediaQuery.withClampedTextScaling(
-                    maxScaleFactor: 1.25,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Flexible(
-                          child: _AppIcon(app: widget.app, size: iconSize),
+            child: Padding(
+              padding: EdgeInsets.all(inset),
+              child: MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.25,
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) => Center(
+                          child: _AppIcon(
+                            app: widget.app,
+                            size: constraints.biggest.shortestSide * 0.85,
+                          ),
                         ),
-                        SizedBox(height: (iconSize * 0.1).clamp(2.0, 9.0)),
-                        Text(
-                          widget.app.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: const Color(0xFFF5F5F6),
-                            fontSize: labelSize,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: -0.15,
-                            height: 1.1,
+                      ),
+                    ),
+                    SizedBox(height: labelGap),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          width: indicatorSize,
+                          height: indicatorSize,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: selected
+                                ? _accentBlue
+                                : const Color(0xFF777B81),
+                            boxShadow: selected
+                                ? [
+                                    BoxShadow(
+                                      color: _accentBlue.withValues(alpha: 0.9),
+                                      blurRadius: 8,
+                                      spreadRadius: 1,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                        ),
+                        SizedBox(width: labelGap),
+                        Flexible(
+                          child: Text(
+                            widget.app.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: const Color(0xFFF5F5F6),
+                              fontSize: labelSize,
+                              fontWeight: FontWeight.w500,
+                              letterSpacing: -0.15,
+                              height: 1.1,
+                            ),
                           ),
                         ),
                       ],
                     ),
-                  ),
+                  ],
                 ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: widget.height * 0.105,
-                  child: Center(
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: selected ? _accentBlue : const Color(0xFF777B81),
-                        boxShadow: selected
-                            ? [
-                                BoxShadow(
-                                  color: _accentBlue.withValues(alpha: 0.9),
-                                  blurRadius: 8,
-                                  spreadRadius: 1,
-                                ),
-                              ]
-                            : null,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),

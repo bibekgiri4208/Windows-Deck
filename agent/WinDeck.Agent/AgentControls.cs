@@ -379,21 +379,28 @@ internal sealed class GridPreview : Control
             using var fill = new LinearGradientBrush(bounds, selected ? Color.FromArgb(24, 41, 68) : TileTop,
                 selected ? Color.FromArgb(16, 22, 30) : TileBottom, 75f);
             DeckPaint.PaintShape(graphics, bounds, fill, radius, border);
+            var inset = Math.Max(1, face.Height / 20);
+            var gap = Math.Max(1, face.Height / 28);
             var labelHeight = Scale(phone, 13);
-            var dotSize = Scale(phone, 4);
-            var label = new Rectangle(face.Left + 3, face.Bottom - labelHeight - Scale(phone, 8),
-                Math.Max(1, face.Width - 6), labelHeight);
-            var iconSize = Math.Max(0, Math.Min(label.Top - face.Top - 2, Scale(phone, 24)));
+            var dotSize = Math.Max(1, face.Height * 3 / 40);
+            var maxLabelWidth = Math.Max(1, face.Width - 2 * inset - dotSize - gap);
+            var measuredWidth = TextRenderer.MeasureText(graphics, shortcut.Name, labelFont, Size.Empty,
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+            var labelWidth = Math.Min(maxLabelWidth, measuredWidth);
+            var captionLeft = face.Left + (face.Width - labelWidth - dotSize - gap) / 2;
+            var label = new Rectangle(captionLeft + dotSize + gap, face.Bottom - inset - labelHeight,
+                labelWidth, labelHeight);
+            var iconAreaHeight = label.Top - gap - (face.Top + inset);
+            var iconSize = (int)Math.Round(Math.Min(iconAreaHeight, face.Width - 2 * inset) * 0.85);
             if (iconSize >= 5)
             {
                 var icon = new Rectangle(face.Left + (face.Width - iconSize) / 2,
-                    face.Top + (label.Top - face.Top - iconSize) / 2, iconSize, iconSize);
+                    face.Top + inset + (iconAreaHeight - iconSize) / 2, iconSize, iconSize);
                 _icons.Draw(graphics, shortcut, icon, iconFont);
             }
             DrawText(graphics, shortcut.Name, labelFont, label, AgentTheme.TextPrimary);
             using var dot = new SolidBrush(selected ? SelectedBorder : Color.FromArgb(116, 120, 129));
-            graphics.FillEllipse(dot, face.Left + (face.Width - dotSize) / 2,
-                face.Bottom - dotSize - Scale(phone, 3), dotSize, dotSize);
+            graphics.FillEllipse(dot, captionLeft, label.Top + (label.Height - dotSize) / 2, dotSize, dotSize);
         }
     }
 

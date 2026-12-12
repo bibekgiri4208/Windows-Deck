@@ -7,6 +7,24 @@ internal static class ShellIcon
 {
     private const uint IconOnly = 0x04;
 
+    public static Bitmap? ExtractResource(string path, int index, int size)
+    {
+        if (!Path.IsPathFullyQualified(path) || !File.Exists(path)) return null;
+
+        var result = SHDefExtractIcon(path, index, 0, out var handle, 0, (uint)size);
+        if (handle == 0) return null;
+        try
+        {
+            if (result != 0) return null;
+            using var icon = Icon.FromHandle(handle);
+            return icon.ToBitmap();
+        }
+        finally
+        {
+            DestroyIcon(handle);
+        }
+    }
+
     public static Bitmap? Extract(string item, int size)
     {
         var initialized = CoInitializeEx(0, 0) >= 0;
@@ -94,6 +112,12 @@ internal static class ShellIcon
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHCreateItemFromParsingName(string path, nint binding, in Guid iid, out ImageFactory factory);
+
+    [DllImport("shell32.dll", EntryPoint = "SHDefExtractIconW", CharSet = CharSet.Unicode)]
+    private static extern int SHDefExtractIcon(string path, int index, uint flags, out nint largeIcon, nint smallIcon, uint size);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(nint handle);
 
     [DllImport("ole32.dll")]
     private static extern int CoInitializeEx(nint reserved, uint mode);
