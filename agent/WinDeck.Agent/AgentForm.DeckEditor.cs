@@ -15,6 +15,8 @@ internal sealed partial class AgentForm
     private readonly Button _newProfile = ActionButton("New");
     private readonly Button _deleteProfile = ActionButton("Delete");
     private readonly RadioButton _startSource = Choice("PC apps");
+    private readonly RadioButton _webSource = Choice("Web links");
+    private readonly RadioButton _toolsSource = Choice("Windows tools");
     private readonly ShortcutLibraryList _available = new();
     private readonly TextBox _search = new()
     {
@@ -159,30 +161,49 @@ internal sealed partial class AgentForm
         {
             Dock = DockStyle.Fill,
             Padding = new Padding(1), Margin = Padding.Empty,
-            ColumnCount = 2,
+            ColumnCount = 3,
             RowCount = 1,
         };
-        source.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        source.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        source.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
+        source.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
+        source.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
         source.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var chrome = Choice("Web links");
-        SetGlyph(_startSource, DeckGlyph.Pc);
-        SetGlyph(chrome, DeckGlyph.Link);
-        _startSource.Dock = DockStyle.Fill;
-        _startSource.Margin = Padding.Empty;
-        chrome.Dock = DockStyle.Fill;
-        chrome.Margin = Padding.Empty;
-        source.Controls.Add(_startSource, 0, 0);
-        source.Controls.Add(chrome, 1, 0);
-        sourceFrame.Controls.Add(source);
-        _startSource.Checked = true;
-        _startSource.CheckedChanged += (_, _) =>
+        _startSource.Name = "PcAppsSource";
+        _webSource.Name = "WebLinksSource";
+        _toolsSource.Name = "WindowsToolsSource";
+        foreach (var tab in new[] { _startSource, _webSource, _toolsSource })
         {
-            _refreshApps.Visible = _startSource.Checked;
-            _addChromeLink.Visible = !_startSource.Checked;
-            _searchHint.Text = _startSource.Checked ? "Search PC apps…" : "Search web links…";
-            FilterLibrary(preservePosition: false);
-        };
+            tab.Dock = DockStyle.Fill;
+            tab.Margin = Padding.Empty;
+            tab.Font = AgentTheme.SmallStrong;
+            _tooltips.SetToolTip(tab, tab.Text);
+            tab.CheckedChanged += (_, _) =>
+            {
+                if (!tab.Checked) return;
+                _refreshApps.Visible = _startSource.Checked;
+                _addChromeLink.Visible = _webSource.Checked;
+                _searchHint.Text = _startSource.Checked ? "Search PC apps…"
+                    : _webSource.Checked ? "Search web links…" : "Search Windows tools…";
+                _dragStart = null;
+                FilterLibrary(preservePosition: false);
+            };
+        }
+        source.Controls.Add(_startSource, 0, 0);
+        source.Controls.Add(_webSource, 1, 0);
+        source.Controls.Add(_toolsSource, 2, 0);
+        sourceFrame.Controls.Add(source);
+        source.SizeChanged += (_, _) => SizeSourceIcons();
+        SizeSourceIcons();
+        void SizeSourceIcons()
+        {
+            // Keep all three labels readable in the narrow, scrollable layout.
+            var showIcons = source.Width >= LogicalToDeviceUnits(350);
+            SetGlyph(_startSource, showIcons ? DeckGlyph.Pc : DeckGlyph.None);
+            SetGlyph(_webSource, showIcons ? DeckGlyph.Link : DeckGlyph.None);
+            SetGlyph(_toolsSource, showIcons ? DeckGlyph.Grid : DeckGlyph.None);
+            foreach (var tab in new[] { _startSource, _webSource, _toolsSource }) tab.Invalidate();
+        }
+        _startSource.Checked = true;
 
         var searchFrame = new DeckSurface
         {
@@ -482,7 +503,7 @@ internal sealed partial class AgentForm
             if (IsDisposed) return;
             _installedApps = apps;
             FilterLibrary();
-            if (apps.Count == 0) SetEditorStatus("No Start apps found. Chrome presets are still available.", AgentTheme.TextSecondary);
+            if (apps.Count == 0) SetEditorStatus("No PC apps found. Web links and Windows tools are still available.", AgentTheme.TextSecondary);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -502,9 +523,11 @@ internal sealed partial class AgentForm
 
     private void FilterLibrary(bool preservePosition = true)
     {
-        var source = _startSource.Checked
+        IEnumerable<DeckShortcut> source = _startSource.Checked
             ? _installedApps ?? []
-            : ShortcutCatalog.ChromePresets.Concat(_config.GetChromeLinks());
+            : _webSource.Checked
+                ? ShortcutCatalog.ChromePresets.Concat(_config.GetChromeLinks())
+                : ShortcutCatalog.WindowsTools;
         var query = _search.Text.Trim();
         var added = _draft.Select(item => item.Id).ToHashSet();
         var available = source.Where(item => !added.Contains(item.Id) &&
@@ -516,7 +539,9 @@ internal sealed partial class AgentForm
             : query.Length > 0 ? "No matching shortcuts.\nTry another search."
             : _startSource.Checked && _libraryLoadFailed ? "Couldn't load your apps.\nSelect Refresh to try again."
             : _startSource.Checked && _installedApps is null ? "Your apps will appear here.\nSelect Refresh to scan your PC."
-            : "No more shortcuts to add.\nTry the other library or add a web link.";
+            : _toolsSource.Checked ? "All Windows tools are already in this grid."
+            : _webSource.Checked ? "No more web links to add.\nChoose Add link to create one."
+            : "No more PC apps to add.\nTry Web links or Windows tools.";
         var oldItems = _available.Items.Cast<DeckShortcut>().ToArray();
         if (oldItems.SequenceEqual(available)) return;
 

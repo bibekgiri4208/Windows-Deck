@@ -27,6 +27,9 @@ internal static class ShortcutCatalog
         Create("Facebook", "chrome", "https://www.facebook.com/", "facebook"),
     ];
 
+    public static IReadOnlyList<DeckShortcut> WindowsTools { get; } = WindowsToolCatalog.All
+        .Select(tool => Create(tool.Name, "tool", tool.Key, $"tool-{tool.Key}")).ToArray();
+
     public static DeckShortcut CreateChromeLink(string name, string url)
     {
         name = name.Trim();
@@ -143,6 +146,11 @@ internal static class ShortcutCatalog
 
     public static void Launch(DeckShortcut shortcut)
     {
+        using var process = Process.Start(CreateStartInfo(shortcut));
+    }
+
+    internal static ProcessStartInfo CreateStartInfo(DeckShortcut shortcut)
+    {
         var start = new ProcessStartInfo { UseShellExecute = true };
         switch (shortcut.Kind)
         {
@@ -153,6 +161,11 @@ internal static class ShortcutCatalog
                 break;
             case "chrome-link":
                 start = ChromeStartInfo(shortcut.Target);
+                break;
+            case "tool":
+                var tool = WindowsTools.FirstOrDefault(candidate => candidate.Id == shortcut.Id)
+                    ?? throw new InvalidOperationException("This Windows tool is no longer available.");
+                start = WindowsToolCatalog.CreateStartInfo(tool.Target);
                 break;
             case "windows":
                 start.FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
@@ -170,7 +183,7 @@ internal static class ShortcutCatalog
                 throw new InvalidOperationException("This shortcut type is not supported.");
         }
 
-        using var process = Process.Start(start);
+        return start;
     }
 
     private static ProcessStartInfo ChromeStartInfo(string url)

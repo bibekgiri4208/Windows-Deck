@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:win_deck/home/home_screen.dart';
+import 'package:win_deck/home/pc_panel.dart';
 import 'package:win_deck/main.dart';
 import 'package:win_deck/pc/pc_service.dart';
 
@@ -359,7 +360,13 @@ void main() {
       expect(find.text('Find my PC'), findsOneWidget);
 
       service.debugApplyTelemetry(PcTelemetry.fromJson({}));
+      await tester.pump();
+      expect(find.byType(PcPanel), findsOneWidget);
+      expect(find.text("You're connected"), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(PcPanel), findsOneWidget);
       await tester.pumpAndSettle();
+      expect(find.byType(PcPanel), findsNothing);
       expect(find.text('Connected'), findsOneWidget);
       expect(find.text('PC CONNECTION'), findsNothing);
       expect(find.text('Task Manager'), findsNothing);
@@ -377,6 +384,43 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  for (final size in const [Size(900, 420), Size(600, 900), Size(1600, 900)]) {
+    for (final columns in [4, 5]) {
+      testWidgets(
+        'all profile edges align at $size with $columns app columns',
+        (tester) async {
+          _mockStorage();
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.view.resetPhysicalSize);
+          final service = PcService();
+          addTearDown(service.dispose);
+          await tester.pumpWidget(
+            MaterialApp(home: HomeScreen(pcService: service)),
+          );
+          service.debugApplyTelemetry(
+            PcTelemetry.fromJson({
+              'appGrid': {'rows': 2, 'columns': columns, 'revision': 'aligned'},
+            }),
+          );
+          await tester.pumpAndSettle();
+          final bounds = find.byKey(const ValueKey('deck-content-bounds'));
+          final apps = tester.getRect(bounds);
+          for (final profile in ['Multimedia', 'System', 'Productivity']) {
+            await tester.tap(find.byTooltip(profile));
+            await tester.pumpAndSettle();
+            final current = tester.getRect(bounds);
+            expect(current.left, closeTo(apps.left, 0.01), reason: profile);
+            expect(current.right, closeTo(apps.right, 0.01), reason: profile);
+            expect(tester.takeException(), isNull);
+          }
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+  }
 
   testWidgets('landscape screen uses a four column app grid', (tester) async {
     tester.view.physicalSize = const Size(900, 420);

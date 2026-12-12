@@ -84,6 +84,7 @@ internal static class Program
         Check(config.GetDeck().Active.Shortcuts is [{ Name: var remaining }] && remaining == secondShortcut,
             "Delete removes the selected tile and the remaining grid saves correctly");
         CheckDragAndDrop(form, config, configPath);
+        CheckWindowsTools(form, config, configPath);
 
         // Exercise layouts in logical pixels at the current monitor's DPI.
         foreach (var clientSize in new[] { new Size(1440, 828), new Size(948, 540), new Size(1713, 918) })
@@ -107,6 +108,88 @@ internal static class Program
 
     private static T Find<T>(Control root, string name) where T : Control
         => Descendants(root).OfType<T>().Single(item => item.Name == name);
+
+    private static void CheckWindowsTools(Form form, AgentConfig config, string configPath)
+    {
+        var tools = Find<RadioButton>(form, "WindowsToolsSource");
+        var web = Find<RadioButton>(form, "WebLinksSource");
+        var apps = Find<RadioButton>(form, "PcAppsSource");
+        var search = Find<TextBox>(form, "ShortcutSearch");
+        var library = Find<ListBox>(form, "ShortcutLibrary");
+        var save = Find<Button>(form, "SaveProfile");
+        search.Clear();
+        tools.Checked = true;
+        Application.DoEvents();
+        var expected = new[] { "Terminal", "Windows PowerShell", "Power Options", "Control Panel", "Task Manager" };
+        Check(expected.All(name => library.Items.Cast<DeckShortcut>().Any(item => item.Name == name)),
+            "Windows tools has all the requested built-in shortcuts");
+        Check(library.Items.Cast<DeckShortcut>().All(item => item.Kind == "tool"),
+            "Windows tools is separate from PC apps and web links");
+        Check(!Descendants(form).OfType<Button>().Any(button =>
+            button.Visible && button.Text is "Refresh" or "Scanning" or "Add link"),
+            "Windows tools does not show app scanning or web-link actions");
+        Check(ShortcutCatalog.WindowsTools.Select(item => item.Id).Distinct().Count() == ShortcutCatalog.WindowsTools.Count,
+            "Windows tools have unique stable shortcut IDs");
+        search.Text = "power";
+        Check(library.Items.Cast<DeckShortcut>().Select(item => item.Name).ToHashSet()
+            .SetEquals(["Windows PowerShell", "Power Options"]), "Windows tools can be searched");
+        search.Text = "no-such-windows-tool";
+        Check(library.Items.Count == 0 && Find<Label>(form, "LibraryEmptyState").Visible,
+            "Windows tools search has an empty state");
+        search.Clear();
+        var taskManager = library.Items.Cast<DeckShortcut>().Single(item => item.Name == "Task Manager");
+        library.SelectedItem = taskManager;
+        Descendants(form).OfType<Button>().Single(item => item.Text == "Add to grid").PerformClick();
+        save.PerformClick();
+        Check(!library.Items.Cast<DeckShortcut>().Any(item => item.Id == taskManager.Id),
+            "Tools already on the grid are excluded from the library");
+        var power = library.Items.Cast<DeckShortcut>().Single(item => item.Name == "Power Options");
+        var data = new DataObject();
+        data.SetData(GridPreview.ShortcutDragFormat, false, power.Id);
+        Check(Drop(Find<GridPreview>(form, "PhonePreview"), data, 7, DragDropEffects.Copy) == DragDropEffects.Copy,
+            "Windows tools can be dragged from the library onto a preview cell");
+        save.PerformClick();
+        var reloaded = AgentConfig.Load(configPath).GetDeck().Active.Shortcuts!;
+        Check(reloaded.Any(item => item.Id == taskManager.Id && item.Kind == "tool") &&
+            DeckSlots.At(reloaded, 7)?.Id == power.Id, "Windows tools and positions survive saving and restarting");
+
+        var start = ShortcutCatalog.CreateStartInfo(power with { Target = "cmd.exe /c unwanted-command" });
+        Check(start.FileName.Equals(Path.Combine(Environment.SystemDirectory, "control.exe"), StringComparison.OrdinalIgnoreCase) &&
+            start.ArgumentList.SequenceEqual(["/name", "Microsoft.PowerOptions"]),
+            "Power Options uses its fixed Control Panel entry point, ignoring altered saved commands");
+        try
+        {
+            ShortcutCatalog.CreateStartInfo(power with { Id = "unknown-tool" });
+            throw new InvalidOperationException("An unknown Windows tool was accepted.");
+        }
+        catch (InvalidOperationException error) when (error.Message.Contains("no longer available")) { }
+        foreach (var tool in ShortcutCatalog.WindowsTools)
+        {
+            var definition = WindowsToolCatalog.Find(tool.Target);
+            try
+            {
+                var command = ShortcutCatalog.CreateStartInfo(tool);
+                Check(command.FileName == definition.FileName &&
+                    command.ArgumentList.SequenceEqual(definition.Arguments) &&
+                    command.UseShellExecute && command.Verb != "runas",
+                    $"{tool.Name} has a fixed launch descriptor (no tool is launched by this check)");
+            }
+            catch (InvalidOperationException error) when (tool.Target == "terminal" &&
+                !File.Exists(definition.FileName) && error.Message.Contains("Windows Terminal"))
+            {
+                Console.WriteLine("PASS Missing Terminal has an actionable installation/alias message");
+            }
+            var png = ShortcutIcons.GetAsync(tool).GetAwaiter().GetResult();
+            Check(png is { Length: > 24 }, $"{tool.Name} has artwork for the agent and phone");
+        }
+        web.Checked = true;
+        Check(library.Items.Cast<DeckShortcut>().All(item => item.Kind is "chrome" or "chrome-link"),
+            "Switching from Windows tools back to Web links restores its own library");
+        apps.Checked = true;
+        Check(!library.Items.Cast<DeckShortcut>().Any(item => item.Kind == "tool"),
+            "Switching from Windows tools to PC apps restores its own library");
+        tools.Checked = true;
+    }
 
     private static void CheckDragAndDrop(Form form, AgentConfig config, string configPath)
     {
@@ -229,6 +312,14 @@ internal static class Program
                         $"Controls '{child.Text}' and '{sibling.Text}' don't overlap");
                 }
             }
+        }
+        foreach (var tab in Descendants(root).OfType<DeckChoiceButton>().Where(item =>
+            item.Visible && item.Name is "PcAppsSource" or "WebLinksSource" or "WindowsToolsSource"))
+        {
+            var width = TextRenderer.MeasureText(tab.Text, tab.Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+            var padding = tab.LogicalToDeviceUnits(tab.Glyph == DeckGlyph.None ? 16 : 43);
+            Require(width <= tab.Width - padding, $"Library tab '{tab.Text}' remains readable at {root.Size}");
         }
         Console.WriteLine($"PASS Layout containment and overlap checks at {root.Size}");
     }

@@ -40,6 +40,14 @@ class _PanelService extends PcService {
   @override
   Future<void> restoreSaved() async {}
 
+  void reportConnected() {
+    selected ??= _pc;
+    phase = PcConnectionState.connected;
+    notifyListeners();
+  }
+
+  void notifyAgain() => notifyListeners();
+
   @override
   Future<List<PcDevice>> discover() {
     searches++;
@@ -150,6 +158,138 @@ Future<void> _showPanel(
 Finder get _pairButton => find.widgetWithText(FilledButton, 'Pair & connect');
 
 void main() {
+  testWidgets(
+    'connection confirms, then fades and shrinks before closing once',
+    (tester) async {
+      final service = _PanelService();
+      var closed = 0;
+      await _showPanel(tester, service, onClose: () => closed++);
+      final frame = find.byKey(const ValueKey('pc-connection-frame'));
+      final before = tester.getRect(frame);
+      service.reportConnected();
+      await tester.pump();
+      expect(find.text("You're connected"), findsOneWidget);
+      expect(find.text('Opening your deck…'), findsOneWidget);
+      expect(closed, 0);
+      final exit = find.byKey(const ValueKey('pc-connection-exit'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.widget<FadeTransition>(exit).opacity.value, 1);
+      service.notifyAgain();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 420));
+      expect(
+        tester.widget<FadeTransition>(exit).opacity.value,
+        inExclusiveRange(0, 1),
+      );
+      expect(tester.getRect(frame).width, lessThan(before.width));
+      expect(closed, 0);
+      await tester.pumpAndSettle();
+      expect(closed, 1);
+      service.notifyAgain();
+      await tester.pump(const Duration(seconds: 1));
+      expect(closed, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('reduced motion confirms without scaling or fading', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final service = _PanelService();
+    var closed = 0;
+    await _showPanel(tester, service, onClose: () => closed++);
+    final frame = find.byKey(const ValueKey('pc-connection-frame'));
+    final before = tester.getRect(frame);
+    service.reportConnected();
+    await tester.pump();
+    expect(find.text("You're connected"), findsOneWidget);
+    expect(find.byKey(const ValueKey('pc-connection-exit')), findsNothing);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getRect(frame), before);
+    expect(closed, 0);
+    await tester.pumpAndSettle();
+    expect(closed, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a lost connection cancels the success exit', (tester) async {
+    final service = _PanelService();
+    var closed = 0;
+    await _showPanel(tester, service, onClose: () => closed++);
+    service.reportConnected();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await service.disconnect();
+    await tester.pumpAndSettle();
+    expect(find.text('Find my PC'), findsOneWidget);
+    expect(find.text("You're connected"), findsNothing);
+    expect(find.byKey(const ValueKey('pc-connection-exit')), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    expect(closed, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('success keeps its bounds while the keyboard hides', (
+    tester,
+  ) async {
+    final service = _PanelService()
+      ..phase = PcConnectionState.pairing
+      ..selected = _pc;
+    var closed = 0;
+    await _showPanel(tester, service, onClose: () => closed++);
+    await tester.enterText(find.byType(TextField), '123456');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(_pairButton);
+    final frame = find.byKey(const ValueKey('pc-connection-frame'));
+    final before = tester.getRect(frame);
+    await tester.tap(_pairButton);
+    await tester.pump();
+    service.finishPair(success: true);
+    await tester.pump();
+    for (final bottom in [160.0, 72.0, 0.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: bottom);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.getRect(frame), before);
+    }
+    expect(closed, 0);
+    await tester.pumpAndSettle();
+    expect(closed, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('the connection panel stays compact on a tablet', (tester) async {
+    final service = _PanelService();
+    await _showPanel(tester, service, size: const Size(1024, 768));
+    final size = tester.getSize(
+      find.byKey(const ValueKey('pc-connection-frame')),
+    );
+    expect(size.width, lessThanOrEqualTo(760));
+    expect(size.height, lessThanOrEqualTo(460));
+    expect(find.text('Find my PC').hitTestable(), findsOneWidget);
+    expect(find.text('Your phone.\nYour control center.'), findsNothing);
+  });
+
+  testWidgets(
+    'disposing during the success animation cancels its close callback',
+    (tester) async {
+      final service = _PanelService();
+      var closed = 0;
+      await _showPanel(tester, service, onClose: () => closed++);
+      service.reportConnected();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 2));
+      expect(closed, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final size in const [Size(844, 390), Size(1024, 768)]) {
     testWidgets(
       'pairing geometry stays stable through keyboard frames at $size',

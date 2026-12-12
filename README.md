@@ -40,11 +40,17 @@ time it starts (or when you pick **Show pairing code…** from the tray menu).
 
 - **Connection** walks you through Wi-Fi pairing, with a copyable code,
   paired-device list and connection troubleshooting. There is no manual address entry.
-- **Deck editor** lets you search PC apps or web links and drag them onto the
+- **Deck editor** lets you search PC apps, web links or Windows tools and drag them onto the
   phone preview. Hold and drag a preview tile to move it to any cell; dropping
   onto another tile swaps them. Empty cells keep their positions on the phone
   and after restarting. Adding from the library to an occupied cell moves the
   old occupant to the next free cell instead of deleting it.
+- **Windows tools** includes Terminal, Windows PowerShell, Command Prompt,
+  Power Options, Control Panel, Task Manager, Windows Settings, File Explorer,
+  Device Manager, Disk Management, Services, Event Viewer, Resource Monitor and
+  System Information. These open the tool interfaces, not power actions or
+  preconfigured shell commands. Terminal requires Windows Terminal and its app
+  execution alias; other tools use their built-in Windows entry points.
 - **Save & use profile** saves and activates your changes; they sync when your
   phone connects. **Discard changes** restores the saved version. The window
   warns before closing with unsaved edits.

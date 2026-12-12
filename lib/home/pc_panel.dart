@@ -25,10 +25,22 @@ class PcPanel extends StatefulWidget {
   State<PcPanel> createState() => _PcPanelState();
 }
 
-class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
+class _PcPanelState extends State<PcPanel> with TickerProviderStateMixin {
   late final AnimationController _entry;
   late final Animation<double> _fade;
   late final Animation<double> _scale;
+  late final AnimationController _completion;
+  late final Animation<double> _exitOpacity;
+  late final Animation<double> _exitScale;
+  late final Animation<double> _checkOpacity;
+  late final Animation<double> _checkScale;
+  bool _finishing = false;
+  bool _dismissed = false;
+  bool _reducedMotion = false;
+  Rect? _lastFrame;
+  Rect? _completionFrame;
+  bool _lastCodeFirst = false;
+  String _connectedName = 'your PC';
   final _pin = TextEditingController();
   final _pinFocus = FocusNode();
   final _scroll = ScrollController();
@@ -57,12 +69,99 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
     )..forward();
     _fade = CurvedAnimation(parent: _entry, curve: Curves.easeOut);
     _scale = Tween(begin: 0.97, end: 1.0).animate(_fade);
+    _completion =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 1000),
+          animationBehavior: AnimationBehavior.preserve,
+        )..addStatusListener((status) {
+          if (status == AnimationStatus.completed &&
+              widget.service.isConnected) {
+            _dismiss();
+          }
+        });
+    final exit = _completion.drive(
+      CurveTween(curve: const Interval(0.65, 1, curve: Curves.easeInCubic)),
+    );
+    _exitOpacity = exit.drive(Tween(begin: 1.0, end: 0.0));
+    _exitScale = exit.drive(Tween(begin: 1.0, end: 0.96));
+    _checkOpacity = _completion.drive(
+      CurveTween(curve: const Interval(0, 0.12, curve: Curves.easeOut)),
+    );
+    _checkScale = _completion
+        .drive(
+          CurveTween(curve: const Interval(0, 0.24, curve: Curves.easeOutBack)),
+        )
+        .drive(Tween(begin: 0.8, end: 1.0));
+    widget.service.addListener(_onConnectionChanged);
     widget.service.restoreSaved();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onConnectionChanged();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reducedMotion = MediaQuery.disableAnimationsOf(context);
+  }
+
+  @override
+  void didUpdateWidget(covariant PcPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.service == widget.service) return;
+    oldWidget.service.removeListener(_onConnectionChanged);
+    _completion.stop();
+    _completion.reset();
+    _finishing = false;
+    _dismissed = false;
+    widget.service.addListener(_onConnectionChanged);
+    widget.service.restoreSaved();
+    _onConnectionChanged();
+  }
+
+  void _onConnectionChanged() {
+    if (!mounted || _dismissed) return;
+    if (!widget.service.isConnected) {
+      if (_finishing) {
+        _completion.stop();
+        _completion.reset();
+        setState(() {
+          _finishing = false;
+          _localError =
+              widget.service.error ??
+              'Connection was lost. Find your PC to try again.';
+        });
+      }
+      return;
+    }
+    // Telemetry may notify repeatedly during the celebration. Start only once.
+    if (_finishing) return;
+    _pinFocus.unfocus();
+    _entry.value = 1;
+    setState(() {
+      _finishing = true;
+      _connectedName = widget.service.device?.name ?? 'your PC';
+      _completionFrame = _lastFrame;
+    });
+    _completion.duration = _reducedMotion
+        ? const Duration(milliseconds: 250)
+        : const Duration(milliseconds: 1000);
+    _completion.forward(from: 0);
+  }
+
+  void _dismiss() {
+    if (!mounted || _dismissed) return;
+    _dismissed = true;
+    _completion.stop();
+    widget.onClose();
   }
 
   @override
   void dispose() {
+    widget.service.removeListener(_onConnectionChanged);
     _entry.dispose();
+    _completion.dispose();
     _pin.dispose();
     _pinFocus.dispose();
     _scroll.dispose();
@@ -219,44 +318,53 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
         final service = widget.service;
         final pairing =
             service.state == PcConnectionState.pairing && !_connecting;
-        return Stack(
+        final overlay = Stack(
           children: [
             ModalBarrier(
               color: const Color(0xD9000000),
               dismissible: true,
-              onDismiss: widget.onClose,
+              onDismiss: _dismiss,
               semanticsLabel: 'Close PC connection',
             ),
             Positioned.fill(
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final inset = constraints.maxHeight < 180 ? 0.0 : 12.0;
-                  final width = math.min(
+                  var width = math.min(
                     math.max(
                       0.0,
                       constraints.maxWidth -
                           (constraints.maxWidth < 400 ? 12 : 32),
                     ),
-                    1040.0,
+                    760.0,
                   );
                   final baseHeight = math.min(
                     math.max(0.0, constraints.maxHeight - inset * 2),
-                    640.0,
+                    460.0,
                   );
                   // Choose the form from the unobstructed viewport, before
                   // focus opens the keyboard. The IME only clips the scroll
                   // viewport; it must not reparent or resize the input.
                   final codeFirst = pairing && baseHeight < 500;
-                  final top = (constraints.maxHeight - baseHeight) / 2;
-                  final height = math.min(
+                  var top = (constraints.maxHeight - baseHeight) / 2;
+                  var height = math.min(
                     baseHeight,
                     math.max(0.0, constraints.maxHeight - top - keyboard),
                   );
-                  final wide =
-                      !codeFirst &&
-                      width >= 760 &&
-                      baseHeight >= 330 &&
-                      MediaQuery.textScalerOf(context).scale(14) <= 20;
+                  // Hiding the keyboard must not expand/recenter the success
+                  // card while it is fading away.
+                  if (_finishing && _completionFrame != null) {
+                    final frame = _completionFrame!;
+                    width = math.min(width, frame.width);
+                    top = math.min(top, frame.top);
+                    height = math.min(
+                      frame.height,
+                      math.max(0.0, constraints.maxHeight - top - keyboard),
+                    );
+                  } else if (!_finishing) {
+                    _lastFrame = Rect.fromLTWH(0, top, width, height);
+                    _lastCodeFirst = codeFirst;
+                  }
                   final panel = Padding(
                     padding: EdgeInsets.only(top: top),
                     child: Align(
@@ -280,7 +388,9 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
                               ),
                               border: Border.all(color: _border),
                               borderRadius: BorderRadius.circular(
-                                codeFirst ? 16 : 26,
+                                (_finishing ? _lastCodeFirst : codeFirst)
+                                    ? 16
+                                    : 26,
                               ),
                               boxShadow: keyboard > 0
                                   ? null
@@ -296,56 +406,46 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
                             child: MediaQuery.removeViewInsets(
                               context: context,
                               removeBottom: true,
-                              child: SingleChildScrollView(
-                                controller: _scroll,
-                                keyboardDismissBehavior:
-                                    ScrollViewKeyboardDismissBehavior.onDrag,
-                                child: Column(
-                                  children: [
-                                    _header(
-                                      width,
-                                      baseHeight < 430,
-                                      codeFirst: codeFirst,
-                                    ),
-                                    Padding(
-                                      padding: EdgeInsets.all(
-                                        codeFirst
-                                            ? 10
-                                            : width < 400 || baseHeight < 430
-                                            ? 14
-                                            : 20,
+                              child: _finishing
+                                  ? _ConnectedConfirmation(
+                                      name: _connectedName,
+                                      checkScale: reducedMotion
+                                          ? const AlwaysStoppedAnimation(1)
+                                          : _checkScale,
+                                      checkOpacity: reducedMotion
+                                          ? const AlwaysStoppedAnimation(1)
+                                          : _checkOpacity,
+                                    )
+                                  : SingleChildScrollView(
+                                      controller: _scroll,
+                                      keyboardDismissBehavior:
+                                          ScrollViewKeyboardDismissBehavior
+                                              .onDrag,
+                                      child: Column(
+                                        children: [
+                                          _header(
+                                            width,
+                                            true,
+                                            codeFirst: codeFirst,
+                                          ),
+                                          Padding(
+                                            padding: EdgeInsets.all(
+                                              codeFirst ? 10 : 12,
+                                            ),
+                                            child: _content(pairing, codeFirst),
+                                          ),
+                                        ],
                                       ),
-                                      child: wide
-                                          ? Row(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                SizedBox(
-                                                  width: 236,
-                                                  child: _SetupGuide(
-                                                    compact: baseHeight < 500,
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 20),
-                                                Expanded(
-                                                  child: _content(
-                                                    pairing,
-                                                    codeFirst,
-                                                  ),
-                                                ),
-                                              ],
-                                            )
-                                          : _content(pairing, codeFirst),
                                     ),
-                                  ],
-                                ),
-                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
                   );
+                  if (_finishing && !reducedMotion) {
+                    return ScaleTransition(scale: _exitScale, child: panel);
+                  }
                   if (reducedMotion) return panel;
                   return FadeTransition(
                     opacity: _fade,
@@ -359,6 +459,16 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
               ),
             ),
           ],
+        );
+        if (!_finishing) return overlay;
+        return AbsorbPointer(
+          child: reducedMotion
+              ? overlay
+              : FadeTransition(
+                  key: const ValueKey('pc-connection-exit'),
+                  opacity: _exitOpacity,
+                  child: overlay,
+                ),
         );
       },
     );
@@ -426,8 +536,8 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
           ],
           IconButton(
             tooltip: 'Close PC panel',
-            visualDensity: codeFirst ? VisualDensity.compact : null,
-            onPressed: widget.onClose,
+            visualDensity: VisualDensity.compact,
+            onPressed: _dismiss,
             icon: const Icon(Icons.close_rounded, color: _muted, size: 21),
           ),
         ],
@@ -501,7 +611,7 @@ class _PcPanelState extends State<PcPanel> with SingleTickerProviderStateMixin {
             _ActionButton(
               label: 'Go to deck',
               icon: Icons.grid_view_rounded,
-              onPressed: widget.onClose,
+              onPressed: _dismiss,
             ),
           ],
         ),
@@ -648,7 +758,7 @@ const _title = TextStyle(
 const _body = TextStyle(color: _muted, fontSize: 13, height: 1.5);
 
 class _Surface extends StatelessWidget {
-  const _Surface({required this.child, this.accent = false, this.padding = 18});
+  const _Surface({required this.child, this.accent = false, this.padding = 16});
   final Widget child;
   final bool accent;
   final double padding;
@@ -671,67 +781,88 @@ class _Surface extends StatelessWidget {
   );
 }
 
-class _SetupGuide extends StatelessWidget {
-  const _SetupGuide({required this.compact});
-  final bool compact;
+class _ConnectedConfirmation extends StatelessWidget {
+  const _ConnectedConfirmation({
+    required this.name,
+    required this.checkScale,
+    required this.checkOpacity,
+  });
+  final String name;
+  final Animation<double> checkScale;
+  final Animation<double> checkOpacity;
 
   @override
-  Widget build(BuildContext context) => _Surface(
-    accent: true,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const _Pill(label: 'NO CABLES NEEDED', icon: Icons.wifi_rounded),
-        SizedBox(height: compact ? 18 : 24),
-        ExcludeSemantics(
-          child: Row(
-            children: [
-              _IconBadge(
-                icon: Icons.desktop_windows_rounded,
-                size: compact ? 48 : 60,
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    label: 'Connected to $name. Opening your deck.',
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxHeight < 220;
+        final badge = FadeTransition(
+          opacity: checkOpacity,
+          child: ScaleTransition(
+            scale: checkScale,
+            child: Container(
+              width: compact ? 48 : 76,
+              height: compact ? 48 : 76,
+              decoration: BoxDecoration(
+                color: _green.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+                border: Border.all(color: _green.withValues(alpha: 0.4)),
               ),
-              const Expanded(
-                child: Center(
-                  child: Icon(Icons.more_horiz_rounded, color: _accent),
-                ),
+              child: Icon(
+                Icons.check_rounded,
+                color: _green,
+                size: compact ? 28 : 44,
               ),
-              _IconBadge(
-                icon: Icons.smartphone_rounded,
-                size: compact ? 42 : 48,
+            ),
+          ),
+        );
+        final message = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: compact
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.center,
+          children: [
+            const Text("You're connected", style: _title),
+            const SizedBox(height: 6),
+            Text(
+              name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: compact ? TextAlign.left : TextAlign.center,
+              style: const TextStyle(color: _muted, fontSize: 13),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Opening your deck…',
+              style: TextStyle(color: _green, fontSize: 12),
+            ),
+          ],
+        );
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Padding(
+              padding: EdgeInsets.all(compact ? 16 : 24),
+              child: Center(
+                child: compact
+                    ? Row(
+                        children: [
+                          badge,
+                          const SizedBox(width: 16),
+                          Expanded(child: message),
+                        ],
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [badge, const SizedBox(height: 20), message],
+                      ),
               ),
-            ],
+            ),
           ),
-        ),
-        SizedBox(height: compact ? 18 : 22),
-        const Text('Your phone.\nYour control center.', style: _title),
-        const SizedBox(height: 12),
-        Text(
-          compact
-              ? 'Pair once. Reconnect any time.'
-              : 'Pair once with a code. Reconnect whenever you need your deck.',
-          style: _body,
-        ),
-        if (!compact) ...[
-          const SizedBox(height: 20),
-          const _GuideStep(
-            number: '1',
-            title: 'Same Wi-Fi',
-            detail: 'Phone and PC on one network.',
-          ),
-          const SizedBox(height: 14),
-          const _GuideStep(
-            number: '2',
-            title: 'Choose your PC',
-            detail: 'Find the agent nearby.',
-          ),
-          const SizedBox(height: 14),
-          const _GuideStep(
-            number: '3',
-            title: 'Enter its code',
-            detail: 'Six digits, shown on your PC.',
-          ),
-        ],
-      ],
+        );
+      },
     ),
   );
 }
@@ -799,35 +930,45 @@ class _EmptyDiscovery extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     width: double.infinity,
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+    padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
       color: _background.withValues(alpha: 0.5),
       borderRadius: BorderRadius.circular(14),
     ),
-    child: Column(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Icon(
           searched ? Icons.wifi_off_rounded : Icons.desktop_windows_outlined,
           color: _muted,
           size: 28,
         ),
-        const SizedBox(height: 10),
-        Text(
-          searched ? 'No PCs found yet' : 'Your PC will appear here',
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                searched ? 'No PCs found yet' : 'Your PC will appear here',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                searched
+                    ? 'Check Wi-Fi and keep the agent open, then search again.'
+                    : 'Tap Find my PC to look on your Wi-Fi.',
+                style: const TextStyle(
+                  color: _muted,
+                  fontSize: 12,
+                  height: 1.5,
+                ),
+              ),
+            ],
           ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          searched
-              ? 'Check Wi-Fi and keep the agent open, then search again.'
-              : 'Tap Find my PC to look on your Wi-Fi.',
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: _muted, fontSize: 12, height: 1.5),
         ),
       ],
     ),

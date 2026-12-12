@@ -199,7 +199,8 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   void _syncPcDeck() {
-    if (_pcPanelOpen && _pcService.isConnected) _closePcPanel();
+    // PcPanel owns its connected confirmation and exit animation. Keep it
+    // mounted while telemetry updates the deck underneath it.
     final telemetry = _pcService.telemetry;
     _syncShortcutHighlights(telemetry?.openShortcutIds);
     if (!_pcService.isConnected || telemetry == null) return;
@@ -483,12 +484,10 @@ class _HomeScreenState extends State<HomeScreen>
                 final columns = productivity
                     ? _gridLayout.columns
                     : fallbackColumns;
-                final maxGridWidth = switch (columns) {
-                  5 => 1180.0,
-                  4 => 1020.0,
-                  _ => 560.0,
-                };
-                final gridScale = productivity ? 0.86 : 0.92;
+                // Keep the same canvas and floating-bar alignment in every
+                // profile. Card columns can differ without moving its edges.
+                final maxGridWidth = _gridLayout.columns == 5 ? 1180.0 : 1020.0;
+                const gridScale = 0.86;
                 final gridWidth =
                     (width - horizontalPadding * 2).clamp(0.0, maxGridWidth) *
                     gridScale;
@@ -536,6 +535,7 @@ class _HomeScreenState extends State<HomeScreen>
                               builder: (context, _) {
                                 if (_selectedProfile == _systemProfile) {
                                   return SizedBox(
+                                    key: const ValueKey('deck-content-bounds'),
                                     width: gridWidth,
                                     height: availableHeight,
                                     child: _SystemView(
@@ -617,6 +617,7 @@ class _HomeScreenState extends State<HomeScreen>
                                         : _multimediaProfile,
                                   ),
                                   child: SizedBox(
+                                    key: const ValueKey('deck-content-bounds'),
                                     width: gridWidth,
                                     height: gridHeight,
                                     child: Stack(

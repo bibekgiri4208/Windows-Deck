@@ -59,6 +59,24 @@ internal static partial class ShortcutIcons
 
         try
         {
+            if (kind == "tool")
+            {
+                var tool = WindowsToolCatalog.Find(source);
+                using var image = ShellIcon.ExtractResource(tool.IconPath, 0, IconSize)
+                    ?? ShellIcon.Extract(tool.IconPath, IconSize);
+                if (image is not null && FindArtworkBounds(image) is { } artwork)
+                    return Encode(image, artwork: artwork);
+
+                // A tool may not be installed (notably Windows Terminal).
+                // Still provide scalable artwork to the preview and phone.
+                using var fallback = new Bitmap(IconSize, IconSize, PixelFormat.Format32bppArgb);
+                using (var graphics = Graphics.FromImage(fallback))
+                    DeckGlyphPainter.Draw(graphics,
+                        source == "file-explorer" ? DeckGlyph.Folder : DeckGlyph.Pc,
+                        new Rectangle(24, 24, IconSize - 48, IconSize - 48), AgentTheme.AccentSoft);
+                return Encode(fallback);
+            }
+
             if (kind is "windows" or "link")
             {
                 // AULA's driver only ships soft raster artwork. The bundled
