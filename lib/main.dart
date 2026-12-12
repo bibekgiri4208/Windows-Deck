@@ -5,7 +5,7 @@ import 'home/home_screen.dart';
 import 'home/win_deck_splash.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  final binding = WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setPreferredOrientations(const [
     DeviceOrientation.landscapeLeft,
     DeviceOrientation.landscapeRight,
@@ -20,11 +20,13 @@ Future<void> main() async {
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );
-  runApp(const WinDeckApp());
+  runApp(WinDeckApp(firstFrameRendered: binding.waitUntilFirstFrameRasterized));
 }
 
 class WinDeckApp extends StatelessWidget {
-  const WinDeckApp({super.key});
+  const WinDeckApp({super.key, this.firstFrameRendered});
+
+  final Future<void>? firstFrameRendered;
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +43,10 @@ class WinDeckApp extends StatelessWidget {
         ),
         splashFactory: NoSplash.splashFactory,
       ),
-      home: const WinDeckSplash(child: HomeScreen()),
+      home: WinDeckSplash(
+        firstFrameRendered: firstFrameRendered,
+        child: const HomeScreen(),
+      ),
     );
   }
 }

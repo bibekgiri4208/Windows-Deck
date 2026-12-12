@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -62,65 +63,128 @@ class _PairingTestService extends PcService {
 }
 
 void main() {
-  testWidgets('launch scales four logo tiles in order above the title', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(480, 200);
-    tester.view.padding = const FakeViewPadding(left: 38, right: 26);
-    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetPadding);
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  testWidgets(
+    'launch staggers the cubes, settles with a bounce, and lifts the title',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(480, 200);
+      tester.view.padding = const FakeViewPadding(left: 38, right: 26);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-    await tester.pumpWidget(const WinDeckApp());
-    final title = find.text('Win Deck');
-    final titleFade = find.byWidgetPredicate(
-      (widget) =>
-          widget is FadeTransition &&
-          widget.child is Text &&
-          (widget.child! as Text).data == 'Win Deck',
-    );
-    final logoAndTitle = find
-        .ancestor(of: titleFade, matching: find.byType(Column))
-        .first;
-    final tiles = find.descendant(
-      of: logoAndTitle,
-      matching: find.byType(ScaleTransition),
-    );
-    List<double> scales() => tester
-        .widgetList<ScaleTransition>(tiles)
-        .map((tile) => tile.scale.value)
-        .toList();
+      final firstFrame = Completer<void>();
+      await tester.pumpWidget(
+        WinDeckApp(firstFrameRendered: firstFrame.future),
+      );
+      final title = find.text('Win Deck');
+      final titleFade = find.byWidgetPredicate(
+        (widget) =>
+            widget is FadeTransition &&
+            widget.child is Text &&
+            (widget.child! as Text).data == 'Win Deck',
+      );
+      final logoAndTitle = find
+          .ancestor(of: titleFade, matching: find.byType(Column))
+          .first;
+      final cubeFades = find.descendant(
+        of: logoAndTitle,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is FadeTransition && widget.child is MatrixTransition,
+        ),
+      );
+      final firstCube = find.descendant(
+        of: cubeFades.first,
+        matching: find.byType(Container),
+      );
+      final lastCube = find.descendant(
+        of: cubeFades.last,
+        matching: find.byType(Container),
+      );
+      final splashFade = find.ancestor(
+        of: logoAndTitle,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is FadeTransition && widget.child is Material,
+        ),
+      );
+      List<double> cubeOpacities() => tester
+          .widgetList<FadeTransition>(cubeFades)
+          .map((tile) => tile.opacity.value)
+          .toList();
 
-    expect(scales(), [0, 0, 0, 0]);
-    expect(find.byTooltip('Productivity').hitTestable(), findsNothing);
-    await tester.pump(const Duration(milliseconds: 80));
-    expect(scales(), [greaterThan(0), 0, 0, 0]);
-    await tester.pump(const Duration(milliseconds: 180));
-    expect(scales().take(3), everyElement(greaterThan(0)));
-    expect(scales().last, 0);
-    expect(tester.widget<FadeTransition>(titleFade).opacity.value, 0);
+      expect(cubeOpacities(), [0, 0, 0, 0]);
+      expect(find.byTooltip('Productivity').hitTestable(), findsNothing);
+      await tester.pump(const Duration(seconds: 2));
+      expect(cubeOpacities(), [0, 0, 0, 0]);
 
-    await tester.pump(const Duration(milliseconds: 700));
-    expect(scales(), [1, 1, 1, 1]);
-    expect(
-      tester.widget<FadeTransition>(titleFade).opacity.value,
-      greaterThan(0.9),
-    );
-    expect(
-      tester.getTopLeft(title).dy,
-      greaterThan(tester.getBottomLeft(tiles.last).dy),
-    );
-    expect(tester.takeException(), isNull);
+      firstFrame.complete();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 235));
+      expect(cubeOpacities(), [inExclusiveRange(0, 1), 0, 0, 0]);
+      final earlyCubeWidth = tester.getRect(firstCube).width;
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(cubeOpacities().take(2), everyElement(greaterThan(0)));
+      expect(cubeOpacities().skip(2), [0, 0]);
+      expect(
+        tester.getRect(firstCube).width,
+        greaterThan(earlyCubeWidth * 1.35),
+      );
 
-    await tester.pumpAndSettle();
-    expect(title, findsNothing);
-    expect(find.byTooltip('Productivity').hitTestable(), findsOneWidget);
-  });
+      await tester.pump(const Duration(milliseconds: 60));
+      final squash = tester.getRect(firstCube);
+      expect(squash.width / squash.height, inExclusiveRange(1.035, 1.08));
+      expect(cubeOpacities().skip(2), [0, 0]);
 
-  testWidgets('launch skips the animation when reduced motion is enabled', (
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(cubeOpacities().take(3), everyElement(greaterThan(0)));
+      expect(cubeOpacities().last, 0);
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(cubeOpacities(), everyElement(greaterThan(0)));
+      expect(tester.widget<FadeTransition>(titleFade).opacity.value, 0);
+
+      await tester.pump(const Duration(milliseconds: 145));
+      expect(
+        tester.widget<FadeTransition>(titleFade).opacity.value,
+        inExclusiveRange(0, 1),
+      );
+      final titleDuringEntrance = tester.getTopLeft(title);
+
+      await tester.pump(const Duration(milliseconds: 440));
+      final settled = tester.getRect(firstCube);
+      expect(settled.width, closeTo(settled.height, 0.01));
+      expect(squash.height, lessThan(settled.height));
+      expect(squash.width / settled.width, inExclusiveRange(1.02, 1.05));
+      expect(squash.bottom, closeTo(settled.bottom, 0.01));
+      expect(tester.getRect(lastCube).width, closeTo(settled.width, 0.01));
+      expect(tester.widget<FadeTransition>(titleFade).opacity.value, 1);
+      expect(tester.getTopLeft(title).dy, lessThan(titleDuringEntrance.dy));
+      expect(
+        tester.getTopLeft(title).dy,
+        greaterThan(tester.getBottomLeft(lastCube).dy),
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.pump(const Duration(milliseconds: 1910));
+      expect(tester.widget<FadeTransition>(splashFade).opacity.value, 1);
+      expect(tester.getRect(firstCube), settled);
+      expect(find.byTooltip('Productivity').hitTestable(), findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        tester.widget<FadeTransition>(splashFade).opacity.value,
+        closeTo(0.5, 0.01),
+      );
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(title, findsNothing);
+      expect(find.byTooltip('Productivity').hitTestable(), findsOneWidget);
+    },
+  );
+
+  testWidgets('reduced motion reveals the logo without scaling or sliding', (
     tester,
   ) async {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
@@ -128,7 +192,44 @@ void main() {
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
 
     await tester.pumpWidget(const WinDeckApp());
-    expect(find.text('Win Deck'), findsNothing);
+    final title = find.text('Win Deck');
+    final initialPosition = tester.getTopLeft(title);
+    expect(find.byTooltip('Productivity').hitTestable(), findsNothing);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
+    final cubeFadeFinder = find.descendant(
+      of: find.ancestor(of: title, matching: find.byType(Column)).first,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is FadeTransition && widget.child is MatrixTransition,
+      ),
+    );
+    final cubeFades = tester.widgetList<FadeTransition>(cubeFadeFinder);
+    expect(cubeFades.map((cube) => cube.opacity.value), [
+      inExclusiveRange(0, 1),
+      0,
+      0,
+      0,
+    ]);
+    final firstCube = find.descendant(
+      of: cubeFadeFinder.first,
+      matching: find.byType(Container),
+    );
+    final cubeBounds = tester.getRect(firstCube);
+    expect(cubeBounds.width, closeTo(cubeBounds.height, 0.01));
+    await tester.pump(const Duration(milliseconds: 175));
+    expect(tester.getRect(firstCube), cubeBounds);
+    await tester.pump(const Duration(milliseconds: 965));
+    expect(tester.getTopLeft(title), initialPosition);
+    final fade = find.byWidgetPredicate(
+      (widget) =>
+          widget is FadeTransition &&
+          widget.child is Text &&
+          (widget.child! as Text).data == 'Win Deck',
+    );
+    expect(tester.widget<FadeTransition>(fade).opacity.value, 1);
+    await tester.pump(const Duration(milliseconds: 2220));
+    expect(title, findsNothing);
     expect(find.byTooltip('Productivity').hitTestable(), findsOneWidget);
   });
 
