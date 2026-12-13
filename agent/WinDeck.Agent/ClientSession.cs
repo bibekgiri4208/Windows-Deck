@@ -9,7 +9,7 @@ namespace WinDeck.Agent;
 /// One phone connection. Handles authentication, action requests, and the
 /// optional telemetry subscription.
 /// </summary>
-internal sealed class ClientSession : IAsyncDisposable
+internal sealed partial class ClientSession : IAsyncDisposable
 {
     private readonly WebSocket _socket;
     private readonly AgentConfig _config;
@@ -53,6 +53,7 @@ internal sealed class ClientSession : IAsyncDisposable
                     version = AgentInfo.Version,
                     name = _config.DisplayName,
                     paired = _config.IsPaired,
+                    features = new[] { "audioSpectrum", "mediaSession" },
                 },
                 token);
 
@@ -210,7 +211,14 @@ internal sealed class ClientSession : IAsyncDisposable
 
         try
         {
-            var payload = ActionDispatcher.Invoke(
+            var payload = message.Action == "action.media" &&
+                message.Payload is { ValueKind: JsonValueKind.Object } mediaPayload &&
+                mediaPayload.TryGetProperty("command", out var mediaCommand) &&
+                mediaCommand.ValueKind == JsonValueKind.String &&
+                mediaCommand.GetString()?.Trim().ToLowerInvariant() is
+                    "playpause" or "play" or "pause" or "next" or "nexttrack" or "prev" or "previoustrack" or "stop"
+                ? await ControlMediaAsync(mediaPayload, token)
+                : ActionDispatcher.Invoke(
                 message.Action,
                 message.Payload,
                 _telemetry,
@@ -250,6 +258,17 @@ internal sealed class ClientSession : IAsyncDisposable
             return;
         }
 
+        if (message.Event == "audioSpectrum")
+        {
+            await SubscribeSpectrumAsync(message, token);
+            return;
+        }
+        if (message.Event == "mediaSession")
+        {
+            await SubscribeMediaAsync(message, token);
+            return;
+        }
+
         if (!string.Equals(message.Event, "telemetry", StringComparison.OrdinalIgnoreCase))
         {
             await SendErrorAsync(
@@ -285,6 +304,28 @@ internal sealed class ClientSession : IAsyncDisposable
 
     private async Task HandleUnsubscribeAsync(ClientMessage message, CancellationToken token)
     {
+        if (!_authenticated)
+        {
+            await SendErrorAsync(message.Id, "Not authenticated.", token);
+            return;
+        }
+        if (message.Event == "audioSpectrum")
+        {
+            await StopSpectrumAsync();
+            await SendAsync(new { id = message.Id, type = "unsubscribed", @event = "audioSpectrum" }, token);
+            return;
+        }
+        if (message.Event == "mediaSession")
+        {
+            await StopMediaAsync();
+            await SendAsync(new { id = message.Id, type = "unsubscribed", @event = "mediaSession" }, token);
+            return;
+        }
+        if (message.Event is not (null or "telemetry"))
+        {
+            await SendErrorAsync(message.Id, $"Unknown event '{message.Event}'.", token);
+            return;
+        }
         await StopTelemetryAsync();
         await SendAsync(
             new
@@ -436,6 +477,8 @@ internal sealed class ClientSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _sessionCts.Cancel();
+        await StopSpectrumAsync();
+        await StopMediaAsync();
         await StopTelemetryAsync();
         _sessionCts.Dispose();
         _sendLock.Dispose();

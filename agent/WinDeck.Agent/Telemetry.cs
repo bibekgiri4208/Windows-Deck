@@ -63,6 +63,7 @@ internal sealed class TelemetryProvider
             drives,
             battery,
             networks,
+            audio = WindowsAudio.Read(),
             appGrid = deck?.Active.Layout,
             shortcuts = deck?.Active.Shortcuts is { } shortcuts
                 ? DeckSlots.Normalize(shortcuts).Select(item => new ShortcutTile(item.Id, item.Name, item.Icon, item.Slot!.Value)).ToArray()

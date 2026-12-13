@@ -21,6 +21,9 @@ internal static partial class Program
         // Each run has its own config. Never load or change the real agent settings.
         var configPath = Path.Combine(output, $"config-{Guid.NewGuid():N}.json");
         var config = AgentConfig.Load(configPath);
+        CheckAudio(config);
+        CheckSpectrumAsync(config).GetAwaiter().GetResult();
+        CheckMediaSessionAsync(config).GetAwaiter().GetResult();
         config.DisplayName = "DESKTOP-STUDIO";
         using var form = new AgentForm(config, () => { });
         form.Show();

@@ -42,6 +42,7 @@ internal sealed class AgentServer : IAsyncDisposable
             protocol = AgentInfo.Protocol,
             port = _config.Port,
             paired = _config.IsPaired,
+            features = new[] { "audioSpectrum", "mediaSession" },
         }));
 
         app.Map("/ws", HandleWebSocketAsync);

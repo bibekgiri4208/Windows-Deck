@@ -30,7 +30,7 @@ Or publish the agent:
 
 ```bash
 dotnet publish agent/WinDeck.Agent -c Release -r win-x64 --self-contained false
-# agent/WinDeck.Agent/bin/Release/net10.0-windows/win-x64/publish/WinDeck.Agent.exe
+# agent/WinDeck.Agent/bin/Release/net10.0-windows10.0.19041.0/win-x64/publish/WinDeck.Agent.exe
 ```
 
 The agent lives in the notification area and shows a pairing window the first
@@ -87,6 +87,36 @@ Both devices must be on the same Wi-Fi/LAN. The
 WebSocket is plain `ws://` on the local network; do not expose the port to the
 internet.
 
+### Multimedia
+
+The large left card has previous/play-pause/next controls and a live frequency
+spectrum, with 32 logarithmic bands ordered bass → mids → treble. The right card controls the default Windows playback
+endpoint's master volume and mute. Cards stack on narrow screens. Volume updates
+from the PC are reflected on the phone; dragging coalesces changes instead of
+sending a command for every pointer event.
+
+The player reads Windows' current media session: song title, artist, actual
+playing/paused state, elapsed time and duration. The main button changes between
+Play and Pause from PC feedback, including playback changes made on the PC.
+Playback commands target the displayed player when it exposes Windows media
+controls. Players that do not publish Windows media-session metadata cannot
+provide track details; media-key fallback remains available.
+
+Rebuild/restart the updated PC agent to enable the slider and spectrum.
+Older agents retain media keys and stepped volume controls. The PC analyzes its
+default playback endpoint with WASAPI loopback and a Hann-windowed 2048-sample FFT.
+It never uses the microphone, saves audio files, or sends raw audio to the phone.
+Only 32 quantized band levels are sent, at up to 20 frames/second, while Multimedia
+is visible. Capture stops on leaving the section, hiding/backgrounding or
+disconnecting. An unfocused but still visible desktop window continues updating.
+Reduced motion uses a lower live-data rate with interpolation disabled, rather
+than freezing the equalizer. Capture follows default-output-device changes.
+
+FFT processing runs on a low-priority worker; spectrum frames are dropped instead
+of queued when the connection is busy. On the phone only the visualizer listens to
+these frames, not the entire dashboard. Normal telemetry remains at one second.
+An unavailable/busy device or stale stream displays an idle visualizer, not fake beats.
+
 ### Chrome tab status
 
 To keep a Chrome preset's dot green while its page is open, choose **Chrome tab
@@ -106,6 +136,7 @@ shortcut IDs to the agent over the PC's loopback connection.
 | `system.ping` | – | Liveness check |
 | `system.info` | – | One-shot telemetry snapshot |
 | `action.media` | `{ "command": "playpause" \| "next" \| "prev" \| "stop" \| "mute" \| "volumeup" \| "volumedown" }` | Media / volume keys |
+| `action.volume` | `{ "level": 65 }` and/or `{ "muted": true }` | Absolute master volume (0–100) / mute; returns current audio state |
 | `action.hotkey` | `{ "keys": "ctrl+shift+s" }` | Any key combination |
 | `action.text` | `{ "text": "hello" }` | Types unicode text |
 | `action.launch` | `{ "path": "notepad", "args": "", "workingDirectory": "" }` | Launches an app or URL |
@@ -113,7 +144,20 @@ shortcut IDs to the agent over the PC's loopback connection.
 | `action.sleep` | – | Suspends the PC |
 
 The phone subscribes to `telemetry` (CPU name and usage, per-GPU name and usage,
-memory, drives, battery, network) at a 1-second interval. The agent reports the
+memory, drives, battery, network, audio) at a 1-second interval. The optional
+`audio` object contains `available`, `volume` (0–100), `muted`, and `peak` (0–1).
+Agents advertising `"audioSpectrum"` in the hello frame's `features` also accept
+`{ "type": "subscribe", "event": "audioSpectrum", "intervalMs": 50 }` after
+authentication. Its event payload contains `available` and `bands`: a base64
+string encoding exactly 32 unsigned bytes (0–255), ordered low to high frequency.
+Unsubscribe with `{ "type": "unsubscribe", "event": "audioSpectrum" }`; this does
+not affect the independent normal telemetry subscription.
+The `mediaSession` feature enables a separate authenticated `mediaSession`
+subscription (250–1000 ms). Its payload contains `available`, `hasSession`,
+`title`, `artist`, `album`, `source`, `playbackStatus`, `positionMs`, and
+`durationMs`. Commands may include the displayed `source` alongside `command`;
+successful playback responses also include the refreshed `mediaSession`.
+The agent reports the
 dedicated GPU as the primary adapter when both integrated and dedicated GPUs are
 present, and devices show that adapter's name and utilisation. Messages are
 versioned with `protocol: 1` in the `hello` frame.

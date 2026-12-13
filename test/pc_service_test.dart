@@ -1,7 +1,140 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:win_deck/pc/pc_service.dart';
 
 void main() {
+  test('media session metadata and timelines are parsed without guessed playback state', () {
+    final state = PcMediaSession.parse({
+      'available': true,
+      'hasSession': true,
+      'title': ' Song ',
+      'artist': 'Artist',
+      'source': 'Spotify.exe',
+      'playbackStatus': 'Playing',
+      'durationMs': 240000,
+      'positionMs': 60000,
+    })!;
+    expect(state.title, 'Song');
+    expect(state.playing, isTrue);
+    expect(state.knownPlayback, isTrue);
+    expect(state.positionMs, 60000);
+    final invalid = PcMediaSession.parse({
+      'available': true,
+      'hasSession': true,
+      'title': 'a' * 500,
+      'playbackStatus': 'changing',
+      'durationMs': 1000,
+      'positionMs': double.infinity,
+    })!;
+    expect(invalid.title.length, 256);
+    expect(invalid.positionMs, 0);
+    expect(invalid.playing, isFalse);
+    expect(invalid.knownPlayback, isFalse);
+    expect(PcMediaSession.parse({}), isNull);
+    expect(
+      PcMediaSession.parse({'available': false, 'hasSession': true})!
+          .hasSession,
+      isFalse,
+    );
+  });
+
+  test('now-playing updates do not notify the entire dashboard and clear on disconnect', () async {
+    final service = PcService();
+    addTearDown(service.dispose);
+    service.debugApplyTelemetry(PcTelemetry.fromJson({}));
+    var dashboard = 0;
+    var player = 0;
+    service.addListener(() => dashboard++);
+    service.nowPlaying.addListener(() => player++);
+    final state = PcMediaSession.parse({
+      'available': true,
+      'hasSession': true,
+      'title': 'Song',
+      'playbackStatus': 'paused',
+    })!;
+    service.debugApplyMediaSession(state);
+    service.debugApplyMediaSession(state);
+    expect(dashboard, 0);
+    expect(player, 1);
+    expect(service.nowPlaying.value?.title, 'Song');
+    await service.disconnect();
+    expect(service.nowPlaying.value, isNull);
+  });
+
+  test('audio state is optional, bounded and rejects non-finite levels', () {
+    expect(PcTelemetry.fromJson({}).audio, isNull);
+    final audio = PcTelemetry.fromJson({
+      'audio': {'available': true, 'volume': 64.5, 'muted': true, 'peak': 0.8},
+    }).audio!;
+    expect(audio.available, isTrue);
+    expect(audio.volume, 64.5);
+    expect(audio.muted, isTrue);
+    expect(audio.peak, 0.8);
+    final bounded = PcAudio.fromJson({
+      'available': true,
+      'volume': 150,
+      'peak': -1,
+    });
+    expect(bounded.volume, 100);
+    expect(bounded.peak, 0);
+    final invalid = PcAudio.fromJson({
+      'available': true,
+      'volume': double.nan,
+      'peak': double.infinity,
+    });
+    expect(invalid.available, isFalse);
+    expect(invalid.volume, 0);
+    expect(invalid.peak, 0);
+  });
+
+  test(
+    'spectrum frames use an isolated notifier and clear on disconnect',
+    () async {
+      final service = PcService();
+      addTearDown(service.dispose);
+      service.debugApplyTelemetry(PcTelemetry.fromJson({}));
+      var telemetryNotifications = 0;
+      var spectrumNotifications = 0;
+      service.addListener(() => telemetryNotifications++);
+      service.spectrum.addListener(() => spectrumNotifications++);
+      final bands = List<double>.filled(32, 0.5);
+      service.debugApplySpectrum(PcSpectrum(available: true, bands: bands));
+      service.debugApplySpectrum(
+        PcSpectrum(available: true, bands: List.of(bands)),
+      );
+      expect(telemetryNotifications, 0);
+      expect(spectrumNotifications, 1);
+      expect(service.spectrum.value?.bands, hasLength(32));
+      await service.disconnect();
+      expect(service.spectrum.value, isNull);
+      expect(service.audio, isNull);
+    },
+  );
+
+  test('spectrum parser preserves bass-to-treble order and rejects malformed bands', () {
+    final bytes = List.generate(32, (index) => index * 8);
+    final frame = PcSpectrum.parse({
+      'available': true,
+      'bands': base64Encode(bytes),
+    })!;
+    expect(frame.bands.first, 0);
+    expect(frame.bands.last, closeTo(248 / 255, 0.0001));
+    expect(frame.available, isTrue);
+    for (final payload in [
+      null,
+      {},
+      {'available': true},
+      {'available': 'true'},
+      {'available': true, 'bands': '!' * 44},
+      {'available': true, 'bands': base64Encode(List.filled(31, 0))},
+      {'available': true, 'bands': base64Encode(List.filled(33, 0))},
+    ]) {
+      expect(PcSpectrum.parse(payload), isNull);
+    }
+    expect(PcSpectrum.parse({'available': false})!.available, isFalse);
+  });
+
   test('shortcut slots preserve gaps and support old sequential decks', () {
     final old = parsePcShortcuts([
       {'id': 'a', 'name': 'A', 'icon': 'app'},

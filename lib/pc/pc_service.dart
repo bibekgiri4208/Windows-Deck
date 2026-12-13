@@ -174,6 +174,144 @@ Uint8List? parsePcShortcutIcon(Object? value) {
   }
 }
 
+/// Windows output endpoint state; older agents omit it.
+class PcAudio {
+  const PcAudio({
+    required this.available,
+    required this.volume,
+    required this.muted,
+    required this.peak,
+  });
+
+  final bool available;
+  final double volume; // Windows master volume, 0–100.
+  final bool muted;
+  final double peak; // Sampled output level, 0–1; never raw audio.
+
+  factory PcAudio.fromJson(Map<String, dynamic> json) {
+    final volume = _asDouble(json['volume']);
+    final peak = _asDouble(json['peak']);
+    return PcAudio(
+      available: json['available'] == true && volume.isFinite,
+      volume: volume.isFinite ? volume.clamp(0, 100) : 0,
+      muted: json['muted'] == true,
+      peak: peak.isFinite ? peak.clamp(0, 1) : 0,
+    );
+  }
+}
+
+/// 32 quantized FFT bands, ordered from bass to treble. Never audio samples.
+class PcSpectrum {
+  const PcSpectrum({required this.available, required this.bands});
+  const PcSpectrum.unavailable() : available = false, bands = const [];
+
+  final bool available;
+  final List<double> bands;
+
+  static PcSpectrum? parse(Object? payload) {
+    if (payload is! Map || payload['available'] is! bool) return null;
+    if (payload['available'] == false) return const PcSpectrum.unavailable();
+    final encoded = payload['bands'];
+    if (encoded is! String || encoded.length != 44) return null;
+    try {
+      final bytes = base64Decode(encoded);
+      if (bytes.length != 32) return null;
+      return PcSpectrum(
+        available: true,
+        bands: List.unmodifiable(bytes.map((value) => value / 255)),
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+}
+
+/// Windows media-session metadata and playback state, independent of audio level.
+class PcMediaSession {
+  const PcMediaSession({
+    required this.available,
+    required this.hasSession,
+    required this.title,
+    required this.artist,
+    required this.album,
+    required this.source,
+    required this.playbackStatus,
+    required this.positionMs,
+    required this.durationMs,
+  });
+  const PcMediaSession.unavailable()
+    : available = false,
+      hasSession = false,
+      title = '',
+      artist = '',
+      album = '',
+      source = '',
+      playbackStatus = 'unknown',
+      positionMs = 0,
+      durationMs = 0;
+
+  final bool available;
+  final bool hasSession;
+  final String title;
+  final String artist;
+  final String album;
+  final String source;
+  final String playbackStatus;
+  final int positionMs;
+  final int durationMs;
+  bool get playing => hasSession && playbackStatus == 'playing';
+  bool get knownPlayback =>
+      hasSession &&
+      const [
+        'playing',
+        'paused',
+        'stopped',
+        'closed',
+        'opened',
+      ].contains(playbackStatus);
+
+  static PcMediaSession? parse(Object? payload) {
+    if (payload is! Map || payload['available'] is! bool) return null;
+    String text(String name) {
+      final value = payload[name] is String
+          ? (payload[name] as String).trim()
+          : '';
+      return value.substring(0, value.length.clamp(0, 256));
+    }
+
+    int milliseconds(String name) {
+      final value = payload[name];
+      return value is num && value.isFinite
+          ? value.toInt().clamp(0, 604800000)
+          : 0;
+    }
+
+    final duration = milliseconds('durationMs');
+    return PcMediaSession(
+      available: payload['available'] == true,
+      hasSession: payload['available'] == true && payload['hasSession'] == true,
+      title: text('title'),
+      artist: text('artist'),
+      album: text('album'),
+      source: text('source'),
+      playbackStatus: text('playbackStatus').toLowerCase(),
+      positionMs: milliseconds('positionMs').clamp(0, duration),
+      durationMs: duration,
+    );
+  }
+
+  bool sameAs(PcMediaSession other) =>
+      available == other.available &&
+      hasSession == other.hasSession &&
+      title == other.title &&
+      artist == other.artist &&
+      album == other.album &&
+      source == other.source &&
+      playbackStatus == other.playbackStatus &&
+      positionMs == other.positionMs &&
+      durationMs == other.durationMs;
+}
+
 /// Snapshot pushed by the agent on the `telemetry` event.
 class PcTelemetry {
   const PcTelemetry({
@@ -197,6 +335,7 @@ class PcTelemetry {
     this.openShortcutIds,
     this.profiles = const [],
     this.activeProfileId,
+    this.audio,
   });
 
   final String machine;
@@ -219,6 +358,7 @@ class PcTelemetry {
   final Set<String>? openShortcutIds;
   final List<PcGridProfile> profiles;
   final String? activeProfileId;
+  final PcAudio? audio;
 
   int get memoryAvailableBytes =>
       (memoryTotalBytes - memoryUsedBytes).clamp(0, memoryTotalBytes);
@@ -285,6 +425,9 @@ class PcTelemetry {
           : null,
       profiles: _parsePcProfiles(json['profiles']),
       activeProfileId: json['activeProfileId']?.toString(),
+      audio: json['audio'] is Map
+          ? PcAudio.fromJson(_asMap(json['audio']))
+          : null,
     );
   }
 }
@@ -311,6 +454,18 @@ class PcService extends ChangeNotifier {
   final List<double> _cpuHistory = <double>[];
   final List<double> _memoryHistory = <double>[];
   final List<double> _gpuHistory = <double>[];
+  PcAudio? _audio;
+  final _spectrum = ValueNotifier<PcSpectrum?>(null);
+  bool _spectrumSupported = false;
+  bool _spectrumWanted = false;
+  bool _spectrumSubscribed = false;
+  int _spectrumInterval = 50;
+  Timer? _spectrumStaleTimer;
+  final _nowPlaying = ValueNotifier<PcMediaSession?>(null);
+  bool _mediaSupported = false;
+  bool _mediaWanted = false;
+  bool _mediaSubscribed = false;
+  Timer? _mediaStaleTimer;
 
   PcConnectionState _state = PcConnectionState.idle;
   PcDevice? _device;
@@ -337,6 +492,11 @@ class PcService extends ChangeNotifier {
   List<double> get cpuHistory => List.unmodifiable(_cpuHistory);
   List<double> get memoryHistory => List.unmodifiable(_memoryHistory);
   List<double> get gpuHistory => List.unmodifiable(_gpuHistory);
+  PcAudio? get audio => _audio;
+  ValueListenable<PcSpectrum?> get spectrum => _spectrum;
+  bool get supportsAudioSpectrum => _spectrumSupported;
+  ValueListenable<PcMediaSession?> get nowPlaying => _nowPlaying;
+  bool get supportsMediaSession => _mediaSupported;
   String? get error => _error;
   bool get isConnected => _state == PcConnectionState.connected;
   bool get isDiscovering => _state == PcConnectionState.discovering;
@@ -353,6 +513,91 @@ class PcService extends ChangeNotifier {
     );
     _applyTelemetry(telemetry);
     _notify();
+  }
+
+  @visibleForTesting
+  void debugApplySpectrum(PcSpectrum frame) => _publishSpectrum(frame);
+  @visibleForTesting
+  void debugApplyMediaSession(PcMediaSession state) =>
+      _publishMediaSession(state);
+
+  void watchNowPlaying(bool enabled) {
+    if (_disposed || _mediaWanted == enabled) return;
+    _mediaWanted = enabled;
+    _updateMediaSubscription();
+  }
+
+  void _updateMediaSubscription() {
+    final wanted = _mediaWanted && isConnected && supportsMediaSession;
+    if (wanted == _mediaSubscribed) return;
+    _mediaSubscribed = wanted;
+    _send({
+      'id': 'mediaSession',
+      'type': wanted ? 'subscribe' : 'unsubscribe',
+      'event': 'mediaSession',
+      if (wanted) 'intervalMs': 250,
+    });
+    if (!wanted) {
+      _mediaStaleTimer?.cancel();
+      _nowPlaying.value = null;
+    }
+  }
+
+  void _publishMediaSession(PcMediaSession state) {
+    if (_nowPlaying.value?.sameAs(state) != true) _nowPlaying.value = state;
+  }
+
+  /// Only the foreground Multimedia view asks for the higher-rate FFT stream.
+  void watchSpectrum(bool enabled, {int intervalMs = 50}) {
+    final interval = intervalMs.clamp(50, 250);
+    if (_disposed ||
+        (_spectrumWanted == enabled && _spectrumInterval == interval)) {
+      return;
+    }
+    final intervalChanged = _spectrumInterval != interval;
+    _spectrumInterval = interval;
+    _spectrumWanted = enabled;
+    _updateSpectrumSubscription(force: intervalChanged);
+  }
+
+  void _updateSpectrumSubscription({bool force = false}) {
+    final wanted = _spectrumWanted && isConnected && supportsAudioSpectrum;
+    if (wanted == _spectrumSubscribed && !force) return;
+    if (!wanted && !_spectrumSubscribed) return;
+    _spectrumSubscribed = wanted;
+    if (wanted) {
+      _send({
+        'id': 'spectrum',
+        'type': 'subscribe',
+        'event': 'audioSpectrum',
+        'intervalMs': _spectrumInterval,
+      });
+    } else {
+      _send({
+        'id': 'spectrum',
+        'type': 'unsubscribe',
+        'event': 'audioSpectrum',
+      });
+      _spectrumStaleTimer?.cancel();
+      _spectrum.value = null;
+    }
+  }
+
+  void _publishSpectrum(PcSpectrum frame) {
+    final previous = _spectrum.value;
+    if (previous?.available != frame.available ||
+        !listEquals(previous?.bands, frame.bands)) {
+      _spectrum.value = frame;
+    }
+  }
+
+  void _resetSpectrumConnection() {
+    _spectrumStaleTimer?.cancel();
+    _spectrumSupported = _spectrumSubscribed = false;
+    _spectrum.value = null;
+    _mediaStaleTimer?.cancel();
+    _mediaSupported = _mediaSubscribed = false;
+    _nowPlaying.value = null;
   }
 
   /// Reads the last successful pairing from local storage.
@@ -578,8 +823,52 @@ class PcService extends ChangeNotifier {
     return false;
   }
 
-  Future<bool> media(String command) =>
-      sendAction('action.media', payload: {'command': command});
+  Future<bool> media(String command) async {
+    final state = _nowPlaying.value;
+    final response = await invoke(
+      'action.media',
+      payload: {
+        'command': command,
+        if (state?.hasSession == true && state!.source.isNotEmpty)
+          'source': state.source,
+      },
+    );
+    if (response == null) return false;
+    if (response['ok'] != true) {
+      _error =
+          response['error']?.toString() ?? 'Could not control PC playback.';
+      _notify();
+      return false;
+    }
+    if (response['payload'] case final Map result) {
+      final state = PcMediaSession.parse(result['mediaSession']);
+      if (state != null) _publishMediaSession(state);
+    }
+    return true;
+  }
+
+  Future<bool> setVolume(double level) {
+    if (!level.isFinite) return Future.value(false);
+    return _setAudio({'level': level.clamp(0, 100)});
+  }
+
+  Future<bool> setMuted(bool muted) => _setAudio({'muted': muted});
+
+  Future<bool> _setAudio(Map<String, dynamic> payload) async {
+    final response = await invoke('action.volume', payload: payload);
+    if (response == null) return false;
+    if (response['ok'] != true) {
+      _error = response['error']?.toString() ?? 'Could not adjust PC volume.';
+      _notify();
+      return false;
+    }
+    if (response['payload'] case final Map result) {
+      _audio = PcAudio.fromJson(result.cast<String, dynamic>());
+    }
+    _error = null;
+    _notify();
+    return true;
+  }
 
   Future<bool> hotkey(String keys) =>
       sendAction('action.hotkey', payload: {'keys': keys});
@@ -716,6 +1005,12 @@ class PcService extends ChangeNotifier {
 
     switch (message['type']) {
       case 'hello':
+        _spectrumSupported =
+            message['features'] is List &&
+            (message['features'] as List).contains('audioSpectrum');
+        _mediaSupported =
+            message['features'] is List &&
+            (message['features'] as List).contains('mediaSession');
         final completer = _helloCompleter;
         if (completer != null && !completer.isCompleted) {
           completer.complete(true);
@@ -738,7 +1033,38 @@ class PcService extends ChangeNotifier {
         }
       case 'event':
         final payload = message['payload'];
-        if (message['event'] == 'telemetry') {
+        if (message['event'] == 'mediaSession') {
+          if (isConnected && _mediaWanted && _mediaSubscribed) {
+            final state = PcMediaSession.parse(payload);
+            if (state != null) {
+              _publishMediaSession(state);
+              _mediaStaleTimer?.cancel();
+              _mediaStaleTimer = Timer(const Duration(seconds: 3), () {
+                if (!_disposed && _mediaSubscribed) {
+                  _publishMediaSession(const PcMediaSession.unavailable());
+                }
+              });
+            }
+          }
+        } else if (message['event'] == 'audioSpectrum') {
+          if (isConnected && _spectrumWanted && _spectrumSubscribed) {
+            final frame = PcSpectrum.parse(payload);
+            if (frame != null) {
+              _publishSpectrum(frame);
+              _spectrumStaleTimer?.cancel();
+              _spectrumStaleTimer = Timer(
+                Duration(
+                  milliseconds: (_spectrumInterval * 4).clamp(750, 2000),
+                ),
+                () {
+                  if (!_disposed && _spectrumSubscribed) {
+                    _publishSpectrum(const PcSpectrum.unavailable());
+                  }
+                },
+              );
+            }
+          }
+        } else if (message['event'] == 'telemetry') {
           if (payload is Map) {
             _applyTelemetry(
               PcTelemetry.fromJson(payload.cast<String, dynamic>()),
@@ -751,6 +1077,18 @@ class PcService extends ChangeNotifier {
           _cacheShortcutIcons(payload);
         }
       case 'error':
+        if (message['id'] == 'mediaSession') {
+          _mediaSubscribed = false;
+          _mediaStaleTimer?.cancel();
+          _publishMediaSession(const PcMediaSession.unavailable());
+          break;
+        }
+        if (message['id'] == 'spectrum') {
+          _spectrumSubscribed = false;
+          _spectrumStaleTimer?.cancel();
+          _publishSpectrum(const PcSpectrum.unavailable());
+          break;
+        }
         _error = message['error']?.toString() ?? 'The PC reported an error.';
         _notify();
     }
@@ -783,6 +1121,7 @@ class PcService extends ChangeNotifier {
 
     _socket = null;
     _socketSubscription = null;
+    _resetSpectrumConnection();
     _clearTelemetry();
     _completePending();
 
@@ -805,6 +1144,7 @@ class PcService extends ChangeNotifier {
 
   void _applyTelemetry(PcTelemetry telemetry) {
     _telemetry = telemetry;
+    _audio = telemetry.audio;
     final allowedIds = telemetry.shortcutIconIds;
     if (allowedIds != null) {
       _shortcutIcons.removeWhere((id, _) => !allowedIds.contains(id));
@@ -826,6 +1166,11 @@ class PcService extends ChangeNotifier {
     _cpuHistory.clear();
     _memoryHistory.clear();
     _gpuHistory.clear();
+    _audio = null;
+    _spectrumStaleTimer?.cancel();
+    _spectrum.value = null;
+    _mediaStaleTimer?.cancel();
+    _nowPlaying.value = null;
   }
 
   void _subscribeTelemetry() {
@@ -837,9 +1182,12 @@ class PcService extends ChangeNotifier {
       'prefetchShortcutIcons': true,
       'shortcutIconSize': _shortcutIconSize,
     });
+    _updateSpectrumSubscription();
+    _updateMediaSubscription();
   }
 
   Future<void> _teardownSocket() async {
+    _resetSpectrumConnection();
     final subscription = _socketSubscription;
     _socketSubscription = null;
     await subscription?.cancel();
@@ -918,6 +1266,10 @@ class PcService extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _spectrumStaleTimer?.cancel();
+    _spectrum.dispose();
+    _mediaStaleTimer?.cancel();
+    _nowPlaying.dispose();
     _socketSubscription?.cancel();
     _socketSubscription = null;
     _socket?.close();

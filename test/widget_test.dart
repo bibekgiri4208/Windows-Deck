@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -649,7 +650,7 @@ void main() {
   });
 
   testWidgets(
-    'app highlight follows PC window state and expires after launch',
+    'app outline stays green while open and launch-only highlights expire',
     (tester) async {
       _mockStorage();
       final service = _ShortcutTestService();
@@ -698,7 +699,24 @@ void main() {
       expect(dot('Editor'), gray);
       expect(dot('Browser'), green);
       expect(outline('Editor'), isNot(green));
-      expect(outline('Browser'), isNot(green));
+      expect(outline('Browser'), green);
+
+      await tester.pump(const Duration(seconds: 9));
+      expect(outline('Browser'), green);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(find.text('Browser')));
+      await tester.pumpAndSettle();
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(outline('Browser'), green);
+      await mouse.removePointer();
+
+      await tester.tap(find.byTooltip('Multimedia'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Productivity'));
+      await tester.pumpAndSettle();
+      expect(outline('Browser'), green);
 
       await tester.tap(find.text('Editor'));
       await tester.pumpAndSettle();
@@ -716,6 +734,7 @@ void main() {
       expect(outline('Editor'), isNot(green));
       expect(dot('Editor'), gray);
       expect(dot('Browser'), green);
+      expect(outline('Browser'), green);
 
       await tester.tap(find.text('Editor'));
       await tester.pumpAndSettle();
@@ -732,6 +751,7 @@ void main() {
       await service.disconnect();
       await tester.pumpAndSettle();
       expect(dot('Browser'), gray);
+      expect(outline('Browser'), isNot(green));
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -998,6 +1018,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Multimedia'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Previous'));
+      await tester.pumpAndSettle();
       expect(find.text('Previous').hitTestable(), findsOneWidget);
       await tester.tap(find.byTooltip('System'));
       await tester.pumpAndSettle();
@@ -1036,9 +1058,7 @@ void main() {
     await tester.tap(find.byTooltip('Multimedia'));
     await tester.pump();
 
-    final mediaCard = find.byWidgetPredicate(
-      (widget) => widget is Semantics && widget.properties.label == 'Previous',
-    );
+    final mediaCard = find.byKey(const ValueKey('media-player-card'));
     final buttonCenter = tester.getCenter(find.byTooltip('Multimedia'));
     final enteringCard = tester.getCenter(mediaCard);
     expect((enteringCard - buttonCenter).distance, lessThan(2.0));

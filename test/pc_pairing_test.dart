@@ -12,6 +12,24 @@ void main() {
   test('pairs with an agent that answers on the local network', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final received = <Map<String, dynamic>>[];
+    var masterVolume = 55.0;
+    var muted = false;
+    final spectrumStopped = Completer<void>();
+    final mediaStopped = Completer<void>();
+    var playing = true;
+    var song = 'Midnight City';
+    void Function()? emitSpectrum;
+    void Function()? emitMedia;
+    Map<String, dynamic> mediaState() => {
+      'available': true,
+      'hasSession': true,
+      'title': song,
+      'artist': 'M83',
+      'source': 'Spotify.exe',
+      'playbackStatus': playing ? 'playing' : 'paused',
+      'positionMs': 42000,
+      'durationMs': 240000,
+    };
     final recorder = ui.PictureRecorder();
     ui.Canvas(recorder).drawColor(const ui.Color(0xFF2F86FF), ui.BlendMode.src);
     final picture = recorder.endRecording();
@@ -39,6 +57,24 @@ void main() {
           'version': 'test',
           'name': 'Test PC',
           'paired': false,
+          'features': ['audioSpectrum', 'mediaSession'],
+        }),
+      );
+      emitSpectrum = () => socket.add(
+        jsonEncode({
+          'type': 'event',
+          'event': 'audioSpectrum',
+          'payload': {
+            'available': true,
+            'bands': base64Encode(List.generate(32, (index) => index * 8)),
+          },
+        }),
+      );
+      emitMedia = () => socket.add(
+        jsonEncode({
+          'type': 'event',
+          'event': 'mediaSession',
+          'payload': mediaState(),
         }),
       );
 
@@ -46,6 +82,47 @@ void main() {
         if (data is! String) return;
         final message = jsonDecode(data) as Map<String, dynamic>;
         received.add(message);
+        if (message['type'] == 'subscribe' &&
+            message['event'] == 'mediaSession') {
+          emitMedia!();
+        }
+        if (message['type'] == 'unsubscribe' &&
+            message['event'] == 'mediaSession' &&
+            !mediaStopped.isCompleted) {
+          mediaStopped.complete();
+        }
+        if (message['action'] == 'action.media') {
+          final payload = message['payload'] as Map<String, dynamic>;
+          if (payload['command'] == 'playpause') playing = !playing;
+          socket.add(
+            jsonEncode({
+              'type': 'result',
+              'id': message['id'],
+              'ok': true,
+              'payload': {'sent': true, 'mediaSession': mediaState()},
+            }),
+          );
+        }
+        if (message['type'] == 'subscribe' &&
+            message['event'] == 'audioSpectrum') {
+          socket.add(
+            jsonEncode({
+              'type': 'subscribed',
+              'id': message['id'],
+              'event': 'audioSpectrum',
+            }),
+          );
+          emitSpectrum!();
+        }
+        if (message['type'] == 'unsubscribe' &&
+            message['event'] == 'audioSpectrum') {
+          if (!spectrumStopped.isCompleted) spectrumStopped.complete();
+        }
+        if (message['action'] == 'system.ping') {
+          socket.add(
+            jsonEncode({'type': 'result', 'id': message['id'], 'ok': true}),
+          );
+        }
 
         void sendDeck(String profile) {
           socket.add(
@@ -53,6 +130,12 @@ void main() {
               'type': 'event',
               'event': 'telemetry',
               'payload': {
+                'audio': {
+                  'available': true,
+                  'volume': masterVolume,
+                  'muted': muted,
+                  'peak': 0.3,
+                },
                 'activeProfileId': profile,
                 'shortcutIconIds': ['app', 'play-app', 'invalid'],
                 'shortcuts': profile == 'work'
@@ -110,6 +193,36 @@ void main() {
           );
           sendDeck(payload['id'] as String);
         }
+        if (message['action'] == 'action.volume') {
+          final payload = message['payload'] as Map<String, dynamic>;
+          if (payload['level'] == 13) {
+            socket.add(
+              jsonEncode({
+                'type': 'result',
+                'id': message['id'],
+                'ok': false,
+                'error': 'Audio device unavailable.',
+              }),
+            );
+          } else {
+            masterVolume =
+                (payload['level'] as num?)?.toDouble() ?? masterVolume;
+            muted = payload['muted'] as bool? ?? muted;
+            socket.add(
+              jsonEncode({
+                'type': 'result',
+                'id': message['id'],
+                'ok': true,
+                'payload': {
+                  'available': true,
+                  'volume': masterVolume,
+                  'muted': muted,
+                  'peak': 0.3,
+                },
+              }),
+            );
+          }
+        }
       });
     });
     addTearDown(() => server.close(force: true));
@@ -163,6 +276,85 @@ void main() {
     final workIcon = service.shortcutIcon('app');
     final playIcon = service.shortcutIcon('play-app');
     expect(playIcon, base64Decode(png));
+    expect(service.audio?.volume, 55);
+    expect(await service.setVolume(72), isTrue);
+    expect(service.audio?.volume, 72);
+    expect(await service.setMuted(true), isTrue);
+    expect(service.audio?.muted, isTrue);
+    expect(await service.setVolume(120), isTrue);
+    expect(masterVolume, 100);
+    final beforeInvalid = received.length;
+    expect(await service.setVolume(double.nan), isFalse);
+    expect(received.length, beforeInvalid);
+    expect(await service.setVolume(13), isFalse);
+    expect(service.audio?.volume, 100);
+    expect(service.error, 'Audio device unavailable.');
+    expect(service.supportsAudioSpectrum, isTrue);
+    var rootNotifications = 0;
+    void onRoot() => rootNotifications++;
+    service.addListener(onRoot);
+    final spectrumReceived = Completer<void>();
+    final spectrumStale = Completer<void>();
+    void onSpectrum() {
+      if (service.spectrum.value?.available == true &&
+          !spectrumReceived.isCompleted) {
+        spectrumReceived.complete();
+      } else if (service.spectrum.value?.available == false &&
+          !spectrumStale.isCompleted) {
+        spectrumStale.complete();
+      }
+    }
+
+    service.spectrum.addListener(onSpectrum);
+    service.watchSpectrum(true);
+    await spectrumReceived.future.timeout(const Duration(seconds: 3));
+    expect(service.spectrum.value?.bands, hasLength(32));
+    expect(service.spectrum.value!.bands.last, closeTo(248 / 255, 0.001));
+    expect(rootNotifications, 0);
+    await spectrumStale.future.timeout(const Duration(seconds: 3));
+    expect(service.spectrum.value?.available, isFalse);
+    service.watchSpectrum(false);
+    await spectrumStopped.future.timeout(const Duration(seconds: 3));
+    expect(service.spectrum.value, isNull);
+    emitSpectrum!(); // Late packets must not restart a hidden visualizer.
+    expect((await service.invoke('system.ping'))?['ok'], isTrue);
+    expect(service.spectrum.value, isNull);
+    service.spectrum.removeListener(onSpectrum);
+    service.removeListener(onRoot);
+    expect(service.supportsMediaSession, isTrue);
+    final mediaReceived = Completer<void>();
+    final songChanged = Completer<void>();
+    void onMedia() {
+      if (service.nowPlaying.value?.title == 'Midnight City' &&
+          !mediaReceived.isCompleted) {
+        mediaReceived.complete();
+      }
+      if (service.nowPlaying.value?.title == 'Next song' &&
+          !songChanged.isCompleted) {
+        songChanged.complete();
+      }
+    }
+
+    service.nowPlaying.addListener(onMedia);
+    service.watchNowPlaying(true);
+    await mediaReceived.future.timeout(const Duration(seconds: 3));
+    expect(service.nowPlaying.value?.playing, isTrue);
+    expect(await service.media('playpause'), isTrue);
+    expect(service.nowPlaying.value?.playing, isFalse);
+    final mediaCommand = received.lastWhere(
+      (message) => message['action'] == 'action.media',
+    );
+    expect((mediaCommand['payload'] as Map)['source'], 'Spotify.exe');
+    song = 'Next song';
+    emitMedia!();
+    await songChanged.future.timeout(const Duration(seconds: 3));
+    expect(service.nowPlaying.value?.title, 'Next song');
+    service.watchNowPlaying(false);
+    await mediaStopped.future.timeout(const Duration(seconds: 3));
+    emitMedia!();
+    await service.invoke('system.ping');
+    expect(service.nowPlaying.value, isNull);
+    service.nowPlaying.removeListener(onMedia);
 
     Future<void> switchTo(String id) async {
       final deckReceived = Completer<void>();
@@ -188,5 +380,9 @@ void main() {
     expect(service.shortcutIcon('play-app'), same(playIcon));
     await switchTo('work');
     expect(service.shortcutIcon('app'), same(workIcon));
+    await service.disconnect();
+    expect(service.supportsAudioSpectrum, isFalse);
+    expect(service.supportsMediaSession, isFalse);
+    expect(service.spectrum.value, isNull);
   });
 }

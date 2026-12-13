@@ -49,6 +49,25 @@ internal static class ActionDispatcher
                 InputActions.SendMedia(RequireString(payload, "command"));
                 return new { sent = true };
 
+            case "action.volume":
+                if (payload is not { ValueKind: JsonValueKind.Object } audio)
+                    throw new ArgumentException("Supply a volume level or mute state.");
+                double? level = null;
+                bool? muted = null;
+                if (audio.TryGetProperty("level", out var levelValue))
+                {
+                    if (levelValue.ValueKind != JsonValueKind.Number || !levelValue.TryGetDouble(out var number))
+                        throw new ArgumentException("Volume level must be a number between 0 and 100.");
+                    level = number;
+                }
+                if (audio.TryGetProperty("muted", out var muteValue))
+                {
+                    if (muteValue.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        throw new ArgumentException("Mute state must be true or false.");
+                    muted = muteValue.GetBoolean();
+                }
+                return WindowsAudio.Set(level, muted);
+
             case "action.text":
                 InputActions.TypeText(RequireString(payload, "text"));
                 return new { sent = true };

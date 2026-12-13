@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../pc/pc_formats.dart';
 import '../pc/pc_service.dart';
 import '../pc/pc_store.dart';
+import 'multimedia_view.dart';
 import 'pc_panel.dart';
 
 const Color _accentBlue = Color(0xFF2F86FF);
@@ -69,51 +70,6 @@ enum _GridLayout {
 /// Compact storage rows shared by the bounded and scrolling drive layouts.
 const double _driveRowHeight = 68;
 const double _driveRowGap = 8;
-
-class _MediaActionSpec {
-  const _MediaActionSpec({
-    required this.label,
-    required this.icon,
-    required this.command,
-  });
-
-  final String label;
-  final IconData icon;
-  final String command;
-}
-
-const List<_MediaActionSpec> _mediaActions = [
-  _MediaActionSpec(
-    label: 'Previous',
-    icon: Icons.skip_previous_rounded,
-    command: 'prev',
-  ),
-  _MediaActionSpec(
-    label: 'Play / Pause',
-    icon: Icons.play_arrow_rounded,
-    command: 'playpause',
-  ),
-  _MediaActionSpec(
-    label: 'Next',
-    icon: Icons.skip_next_rounded,
-    command: 'next',
-  ),
-  _MediaActionSpec(
-    label: 'Volume −',
-    icon: Icons.volume_down_rounded,
-    command: 'volumedown',
-  ),
-  _MediaActionSpec(
-    label: 'Mute',
-    icon: Icons.volume_off_rounded,
-    command: 'mute',
-  ),
-  _MediaActionSpec(
-    label: 'Volume +',
-    icon: Icons.volume_up_rounded,
-    command: 'volumeup',
-  ),
-];
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, this.pcService});
@@ -368,19 +324,6 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Widget _deckItem(int index, double width, double height) {
-    if (_selectedProfile == _multimediaProfile) {
-      final action = _mediaActions[index];
-      return _DeckActionCard(
-        width: width,
-        height: height,
-        icon: action.icon,
-        label: action.label,
-        enabled: _pcService.isConnected,
-        onRun: () => _pcService.media(action.command),
-        onDisabledTap: _openPcPanel,
-      );
-    }
-
     final shortcut = _shortcutTiles
         ?.where((shortcut) => shortcut.slot == index)
         .firstOrNull;
@@ -476,14 +419,7 @@ class _HomeScreenState extends State<HomeScreen>
                 final showPager = productivity && pageCount > 1;
                 final page = _shortcutPage;
                 final pageStart = showPager ? page * _gridLayout.slots : 0;
-                final fallbackColumns = width > height && width >= 560
-                    ? 4
-                    : width >= 300
-                    ? 2
-                    : 1;
-                final columns = productivity
-                    ? _gridLayout.columns
-                    : fallbackColumns;
+                final columns = _gridLayout.columns;
                 // Keep the same canvas and floating-bar alignment in every
                 // profile. Card columns can differ without moving its edges.
                 final maxGridWidth = _gridLayout.columns == 5 ? 1180.0 : 1020.0;
@@ -491,11 +427,7 @@ class _HomeScreenState extends State<HomeScreen>
                 final gridWidth =
                     (width - horizontalPadding * 2).clamp(0.0, maxGridWidth) *
                     gridScale;
-                final gap = productivity
-                    ? (gridWidth * 0.025).clamp(0.0, 22.0)
-                    : columns == 4
-                    ? 22.0
-                    : 16.0;
+                final gap = (gridWidth * 0.025).clamp(0.0, 22.0);
                 // Left/right edge of the centered app grid, so the floating
                 // overlay (clock and bar) lines up with the grid columns.
                 final contentInset = (width - gridWidth) / 2;
@@ -513,9 +445,10 @@ class _HomeScreenState extends State<HomeScreen>
                   0.0,
                   height - topBarClearance - bottomClearance,
                 );
-                final rowGap = productivity
-                    ? math.min(gap, (availableHeight * 0.045).clamp(4.0, 22.0))
-                    : gap;
+                final rowGap = math.min(
+                  gap,
+                  (availableHeight * 0.045).clamp(4.0, 22.0),
+                );
 
                 return Stack(
                   key: _stackKey,
@@ -549,26 +482,43 @@ class _HomeScreenState extends State<HomeScreen>
                                   );
                                 }
 
-                                final itemCount = productivity
-                                    ? math.min(
-                                        appCount - pageStart,
-                                        _gridLayout.slots,
-                                      )
-                                    : _mediaActions.length;
-                                final slotCount = productivity
-                                    ? _gridLayout.slots
-                                    : itemCount;
+                                if (_selectedProfile == _multimediaProfile) {
+                                  return SizedBox(
+                                    key: const ValueKey('deck-content-bounds'),
+                                    width: gridWidth,
+                                    height: availableHeight,
+                                    child: MultimediaView(
+                                      service: _pcService,
+                                      onConnect: _openPcPanel,
+                                      entranceProgress: _gridEntryController,
+                                      entrance: (child, bounds) => _AppEntrance(
+                                        controller: _gridEntryController,
+                                        origin: _entryOrigin,
+                                        center: Offset(
+                                          contentInset + bounds.center.dx,
+                                          topBarClearance + bounds.center.dy,
+                                        ),
+                                        cardSize: bounds.size,
+                                        child: child,
+                                      ),
+                                    ),
+                                  );
+                                }
+
+                                final itemCount = math.min(
+                                  appCount - pageStart,
+                                  _gridLayout.slots,
+                                );
+                                final slotCount = _gridLayout.slots;
                                 final rows = (slotCount / columns).ceil();
                                 final fitCardHeight = math.max(
-                                  productivity ? 40.0 : 48.0,
+                                  40.0,
                                   (availableHeight - rowGap * (rows - 1)) /
                                       rows,
                                 );
                                 final cardHeight = math.min(
                                   math.max(40.0, cardWidth * 0.8),
-                                  productivity
-                                      ? math.max(40.0, fitCardHeight * 0.94)
-                                      : fitCardHeight,
+                                  math.max(40.0, fitCardHeight * 0.94),
                                 );
                                 final gridHeight =
                                     rows * cardHeight + (rows - 1) * rowGap;
@@ -611,11 +561,7 @@ class _HomeScreenState extends State<HomeScreen>
                                 }
 
                                 return SingleChildScrollView(
-                                  key: ValueKey(
-                                    productivity
-                                        ? (_gridLayout, pageStart)
-                                        : _multimediaProfile,
-                                  ),
+                                  key: ValueKey((_gridLayout, pageStart)),
                                   child: SizedBox(
                                     key: const ValueKey('deck-content-bounds'),
                                     width: gridWidth,
@@ -1811,171 +1757,6 @@ BoxDecoration _deckCardDecoration({
   );
 }
 
-/// A deck tile that fires a PC action (media keys, volume, ...).
-class _DeckActionCard extends StatefulWidget {
-  const _DeckActionCard({
-    required this.width,
-    required this.height,
-    required this.icon,
-    required this.label,
-    required this.enabled,
-    required this.onRun,
-    required this.onDisabledTap,
-  });
-
-  final double width;
-  final double height;
-  final IconData icon;
-  final String label;
-  final bool enabled;
-  final VoidCallback onRun;
-  final VoidCallback onDisabledTap;
-
-  @override
-  State<_DeckActionCard> createState() => _DeckActionCardState();
-}
-
-class _DeckActionCardState extends State<_DeckActionCard> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  void _setPressed(bool value) {
-    if (_pressed == value) return;
-    setState(() => _pressed = value);
-  }
-
-  void _handleTap() {
-    if (!widget.enabled) {
-      widget.onDisabledTap();
-      return;
-    }
-    widget.onRun();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final compact = widget.height < 96;
-    final iconSize = compact
-        ? (widget.height * 0.3).clamp(15.0, 30.0)
-        : (widget.height * 0.32).clamp(20.0, 62.0);
-    final labelSize = (math.min(widget.width, widget.height) * 0.11).clamp(
-      9.0,
-      16.0,
-    );
-    final enabled = widget.enabled;
-
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      label: widget.label,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) {
-          setState(() {
-            _hovered = false;
-            _pressed = false;
-          });
-        },
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => _setPressed(true),
-          onTapUp: (_) => _setPressed(false),
-          onTapCancel: () => _setPressed(false),
-          onTap: _handleTap,
-          child: AnimatedScale(
-            scale: _pressed ? 0.95 : (_hovered ? 1.03 : 1.0),
-            duration: Duration(milliseconds: _pressed ? 90 : 200),
-            curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 180),
-              opacity: enabled ? 1 : 0.5,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                width: widget.width,
-                height: widget.height,
-                decoration: _deckCardDecoration(hovered: _hovered || _pressed),
-                child: MediaQuery.withClampedTextScaling(
-                  maxScaleFactor: 1.2,
-                  child: compact
-                      ? Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: widget.width * 0.08,
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                widget.icon,
-                                size: iconSize,
-                                color: const Color(0xFFEAF2FF),
-                              ),
-                              SizedBox(width: widget.width * 0.05),
-                              Flexible(
-                                child: Text(
-                                  widget.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: const Color(0xFFF5F5F6),
-                                    fontSize: labelSize,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      : Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: widget.width * 0.08,
-                            vertical: widget.height * 0.1,
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                widget.icon,
-                                size: iconSize,
-                                color: const Color(0xFFEAF2FF),
-                              ),
-                              SizedBox(height: widget.height * 0.06),
-                              Text(
-                                widget.label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: const Color(0xFFF5F5F6),
-                                  fontSize: labelSize,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              SizedBox(height: widget.height * 0.03),
-                              Text(
-                                enabled ? 'Tap to send' : 'Connect to use',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: const Color(0xFF7E8792),
-                                  fontSize: (labelSize * 0.78).clamp(8.0, 12.0),
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// A deck tile that shows a live PC metric.
 class _DeckStatCard extends StatefulWidget {
   const _DeckStatCard({
@@ -2654,7 +2435,7 @@ class _AppCardState extends State<_AppCard> {
             width: widget.width,
             height: widget.height,
             decoration: _deckCardDecoration(
-              highlighted: widget.highlighted || (_hovered && widget.open),
+              highlighted: showGreen,
               hovered: _hovered,
             ),
             child: Padding(
